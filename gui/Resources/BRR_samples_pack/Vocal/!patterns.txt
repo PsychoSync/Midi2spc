@@ -1,0 +1,31 @@
+"Alienor Voice.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+
+"Choir Aahs C2.brr" $AA $A0 $A0 $04 $00 $A4 $22 $22
+"Choir Aahs C3.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+"Choir Aahs C4.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+
+"Choir Eehs.brr" $AA $A0 $A0 $08 $00 $A4 $22 $22
+
+"Distant Humming.brr" $AA $A0 $A0 $04 $00 $A4 $22 $22
+
+"Jazz Hum.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+
+"La Melodie.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"Le Accent.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"Oh Shii!.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"Phantom Choir.brr" $AA $A0 $A0 $03 $00 $A4 $22 $22
+
+"Save Me.brr" $AF $6D $A0 $04 $00 $A4 $32 $32
+
+"Stellar Hum.brr" $AF $68 $A0 $07 $00 $A4 $32 $32
+
+"Synthetic Flow.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"Voice Harmony C3.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+"Voice Harmony C4.brr" $AA $A0 $A0 $04 $00 $A4 $22 $22
+"Voice Harmony C5.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+
+"Voice Leading.brr" $AF $68 $A0 $06 $00 $A4 $32 $32

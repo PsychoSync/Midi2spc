@@ -1,0 +1,11 @@
+"Clap Yeah.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"DJ Scratch.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Drumroll 1.brr" $8F $40 $A0 $07 $A8 $A4 $22 $22
+"Drumroll 2.brr" $8F $40 $A0 $07 $A8 $A4 $22 $22
+"Drumroll 3.brr" $8F $40 $A0 $07 $A8 $A4 $22 $22
+"Frozen Cymbal.brr" $AF $2D $A0 $07 $A8 $A4 $32 $32
+"Hi Q.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Jet Scratch.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Snare Delay.brr" $AF $2D $A0 $07 $A8 $A4 $32 $32
+"Tamboise.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Tambourine Low.brr" $AF $2D $A0 $07 $A8 $A4 $32 $32

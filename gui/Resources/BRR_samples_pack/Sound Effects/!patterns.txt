@@ -1,0 +1,84 @@
+"Airhorn.brr" $8F $6D $A0 $04 $00 $A4 $32 $32
+
+"Alert.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"Brake.brr" $FF $E0 $A0 $05 $AE $A4 $32 $32
+
+"Burp.brr" $8F $6D $A0 $06 $00 $A4 $32 $32
+
+"Camera.brr" $FF $E0 $A0 $05 $AE $A4 $32 $32
+
+"Car Horn.brr" $8F $5C $A0 $04 $00 $A8 $32 $32
+
+"Cashflow.brr" $FF $E0 $A0 $05 $AE $A4 $32 $32
+
+"Danger Incoming.brr" $FF $E0 $A0 $05 $AE $A4 $32 $32
+
+"Door Bell.brr" $FF $E0 $A0 $04 $00 $A4 $32 $32
+
+"Door Open.brr" $FF $E0 $A0 $05 $AE $A4 $32 $32
+
+"Electric Impulsion.brr" $FF $E0 $A0 $05 $AE $A4 $32 $32
+
+"Explosion.brr" $FF $E0 $A0 $05 $AE $A4 $32 $32
+
+"Guitar Scrape.brr" $FF $E0 $A0 $04 $00 $A4 $32 $32
+
+"Guns.brr" $FF $E0 $A0 $04 $C9 $A4 $32 $32
+
+"Hit Brass.brr" $FF $E0 $A0 $08 $00 $A4 $32 $32
+"Hit Finale.brr" $FF $E0 $A0 $08 $00 $A4 $32 $32
+"Hit Funky.brr" $FF $E0 $A0 $08 $00 $A4 $32 $32
+"Hit Impact.brr" $FF $E0 $A0 $08 $00 $A4 $32 $32
+"Hit Metal.brr" $FF $E0 $A0 $08 $00 $A4 $32 $32
+"Hit Orchestral.brr" $FF $E0 $A0 $08 $00 $A4 $32 $32
+"Hit Pop.brr" $FF $E0 $A0 $04 $00 $A4 $32 $32
+"Hit Scratch.brr" $FF $E0 $A0 $08 $00 $A4 $32 $32
+"Hit Staccato.brr" $FF $E0 $A0 $08 $00 $A4 $32 $32
+
+"Jaw Harp.brr" $FF $E0 $A0 $05 $AE $A4 $32 $32
+
+"Jump.brr" $FF $E0 $A0 $05 $AE $A4 $32 $32
+
+"Laser.brr" $FF $E0 $A0 $04 $00 $A4 $32 $32
+
+"Let's go!.brr" $FF $E0 $A0 $05 $AE $A4 $32 $32
+
+"Metal Pipe.brr" $FF $E0 $A0 $05 $AE $A4 $32 $32
+
+"Mouse Click.brr" $FF $E0 $A0 $05 $AE $A4 $32 $32
+
+"One.brr" $FF $E0 $A0 $05 $AE $A4 $32 $32
+
+"Owl.brr" $FF $E0 $A0 $03 $D4 $A4 $32 $32
+
+"Pop Dry.brr" $FF $E0 $A0 $05 $AE $A4 $32 $32
+"Pop Wet.brr" $FF $E0 $A0 $05 $AE $A4 $32 $32
+
+"Punch.brr" $FF $E0 $A0 $05 $AE $A4 $32 $32
+
+"Record Scratch.brr" $FF $E0 $A0 $05 $AE $A4 $32 $32
+
+"S.brr" $FF $E0 $A0 $05 $AE $A4 $32 $32
+
+"Seagulls.brr" $FF $E0 $A0 $03 $D4 $A4 $32 $32
+
+"Swing.brr" $FF $E0 $A0 $05 $AE $A4 $32 $32
+
+"Switch.brr" $AF $0D $A0 $06 $00 $A4 $32 $32
+
+"Three.brr" $FF $E0 $A0 $05 $AE $A4 $32 $32
+
+"Twitter 1.brr" $FF $E0 $A0 $05 $AE $A4 $32 $32
+"Twitter 2.brr" $FF $E0 $A0 $05 $AE $A4 $32 $32
+
+"Two.brr" $FF $E0 $A0 $05 $AE $A4 $32 $32
+
+"Water Clave.brr" $AF $68 $A0 $05 $AE $A4 $32 $32
+"Water Drip.brr" $AF $68 $A0 $05 $AE $A4 $32 $32
+"Water Pouring.brr" $AF $68 $A0 $05 $AE $A4 $32 $32
+"Water Splash.brr" $AF $68 $A0 $05 $AE $A4 $32 $32
+
+"Whistle Train.brr" $AF $6D $A0 $06 $00 $A4 $32 $32
+
+"Zap.brr" $FF $E0 $A0 $05 $AE $A4 $32 $32

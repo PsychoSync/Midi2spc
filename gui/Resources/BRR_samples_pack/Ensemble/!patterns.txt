@@ -1,0 +1,46 @@
+"Baroque Ensemble.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+
+"Cello Ensemble C3.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+"Cello Ensemble C4.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+
+"Chamber Ensemble C2.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+"Chamber Ensemble C3.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+"Chamber Ensemble C4.brr" $AA $A0 $A0 $08 $00 $A4 $22 $22
+"Chamber Ensemble C5.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+
+"Concert Ensemble C3.brr" $AA $A0 $A0 $04 $00 $A4 $22 $22
+"Concert Ensemble C4.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+"Concert Ensemble C5.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+
+"Hall Ensemble C2.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+"Hall Ensemble C3.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+"Hall Ensemble C4.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+"Hall Ensemble C5.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+
+"Horn Ensemble.brr" $AA $A0 $A0 $04 $00 $A4 $22 $22
+
+"Light Ensemble C2.brr" $AA $A0 $A0 $08 $00 $A4 $22 $22
+"Light Ensemble C3.brr" $AA $A0 $A0 $08 $00 $A4 $22 $22
+"Light Ensemble C4.brr" $AA $A0 $A0 $08 $00 $A4 $22 $22
+"Light Ensemble C5.brr" $AA $A0 $A0 $08 $00 $A4 $22 $22
+
+"Marcato Ensemble C3.brr" $AA $A0 $A0 $04 $00 $A4 $22 $22
+"Marcato Ensemble C4.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+
+"Mild Ensemble C2.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+"Mild Ensemble C3.brr" $AA $A0 $A0 $08 $00 $A4 $22 $22
+"Mild Ensemble C4.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+
+"Soul Ensemble C3.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+"Soul Ensemble C4.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+
+"Staccato Ensemble C2.brr" $AA $B0 $A0 $06 $00 $A4 $22 $22
+"Staccato Ensemble C3.brr" $AA $B0 $A0 $06 $00 $A4 $22 $22
+
+"Timpani.brr" $FF $E0 $A0 $04 $00 $A4 $22 $22
+
+"Tremolo Ensemble C3.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+
+"Violin Ensemble C3.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+"Violin Ensemble C4.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+"Violin Ensemble C5.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22

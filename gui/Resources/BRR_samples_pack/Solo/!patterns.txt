@@ -1,0 +1,21 @@
+"Cello C2.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+"Cello C3.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"Fiddle C3.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+"Fiddle C4.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+"Fiddle C5.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"Harp C3.brr" $AF $2D $A0 $06 $00 $A4 $32 $32
+"Harp C4.brr" $AF $2D $A0 $04 $00 $A4 $32 $32
+"Harp C5.brr" $AF $2D $A0 $08 $00 $A4 $2A $2A
+"Harp C6.brr" $AF $2D $A0 $08 $00 $A4 $22 $22
+
+"Pizzicato C1.brr" $AF $2D $A0 $06 $00 $A4 $32 $32
+"Pizzicato C2.brr" $AF $2D $A0 $08 $00 $A4 $32 $32
+"Pizzicato C3.brr" $AF $2D $A0 $08 $00 $A4 $32 $32
+
+"Viola C3.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+"Viola C4.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"Violin C4.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+"Violin C5.brr" $AF $68 $A0 $06 $00 $A4 $32 $32

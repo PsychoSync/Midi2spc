@@ -1,0 +1,11 @@
+"Agong.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+"Asian Gong 1.brr" $8F $6D $A0 $04 $00 $A4 $32 $32
+"Asian Gong 2.brr" $AF $2D $A0 $08 $A8 $A4 $32 $32
+"Asian Gong 3.brr" $AF $2D $A0 $06 $A8 $A4 $32 $32
+"Clave World.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Daiko Mute.brr" $FF $E0 $A0 $08 $00 $A4 $32 $32
+"Daiko Open.brr" $AF $2D $A0 $08 $00 $A4 $32 $32
+"Hyoushigi.brr" $AF $2D $A0 $07 $A8 $A4 $32 $32
+"Khol.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Tabla.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Tsuzumi.brr" $FF $E0 $A0 $05 $BE $A4 $32 $32

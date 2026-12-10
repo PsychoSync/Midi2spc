@@ -1,0 +1,51 @@
+"Brush Noise.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Clap Basic.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Clap Drum.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Clap Electric.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Clap Hall.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Clap Noise.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Clave Electric.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Cowbell Electric.brr" $CF $0F $A0 $08 $00 $A7 $32 $32
+"Crash Cymbal Electric.brr" $AF $2D $A0 $07 $A8 $A4 $32 $32
+"Crash Cymbal Headless.brr" $AF $2D $A0 $07 $A8 $A4 $32 $32
+"Crash Cymbal Noise.brr" $AF $2D $A0 $07 $A8 $A4 $32 $32
+"Crash Cymbal Pop.brr" $AF $2D $A0 $07 $A8 $A4 $32 $32
+"Crash Cymbal Standard.brr" $AF $2D $A0 $07 $A8 $A4 $32 $32
+"Hat Closed Electric.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Hat Closed Noise.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Hat Closed Pop.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Hat Closed Standard.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Hat Open 1.brr" $AF $2D $A0 $07 $A8 $A4 $32 $32
+"Hat Open 2.brr" $AF $2D $A0 $07 $A8 $A4 $32 $32
+"Hat Pedal.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Kick 808.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Kick Dub.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Kick Electric.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Kick Impact.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Kick Noise.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Kick Pop.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Kick Standard.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Kick Sub.brr" $AF $2D $A0 $07 $A8 $A4 $32 $32
+"Ride Electric.brr" $AF $2D $A0 $07 $A8 $A4 $32 $32
+"Snare 1.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Snare 2.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Snare 3.brr" $AF $2D $A0 $07 $A8 $A4 $32 $32
+"Snare 4.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Snare 5.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Snare 6.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Snare 7.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Snare 8.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Snare 9.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Snare 10.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Snare 11.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Snare 12.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Snare 13.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Snare 14.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Snare 15.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Snare 16.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Snare 17.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Snare 18.brr" $AF $2D $A0 $07 $A8 $A4 $32 $32
+"Snare 19.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Tom Noise.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Tom Power.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Tom Standard.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32

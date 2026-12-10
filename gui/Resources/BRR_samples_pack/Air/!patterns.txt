@@ -1,0 +1,39 @@
+"Bassoon.brr" $8E $68 $A0 $06 $00 $A4 $32 $32
+
+"Clarinet C3.brr" $8E $68 $A0 $07 $00 $A4 $32 $32
+"Clarinet C4.brr" $8E $68 $A0 $07 $00 $A4 $32 $32
+"Clarinet C5.brr" $8E $68 $A0 $06 $00 $A4 $32 $32
+"Clarinet C6.brr" $8E $68 $A0 $06 $00 $A4 $32 $32
+
+"Concert Flute.brr" $8E $68 $A0 $07 $00 $A4 $32 $32
+
+"Double Reed.brr" $8E $68 $A0 $05 $00 $A4 $32 $32
+
+"English Horn.brr" $8E $68 $A0 $06 $00 $A4 $32 $32
+
+"Fifth Road.brr" $AF $A0 $A0 $04 $00 $A4 $22 $22
+
+"Flute C3.brr" $8E $68 $A0 $06 $00 $A4 $32 $32
+"Flute C4.brr" $8E $68 $A0 $07 $00 $A4 $32 $32
+"Flute C5.brr" $8E $68 $A0 $06 $00 $A4 $32 $32
+"Flute Vibrato.brr" $88 $68 $A0 $06 $00 $A4 $32 $32
+
+"Harmonica C3.brr" $8E $68 $A0 $07 $00 $A4 $32 $32
+"Harmonica C4.brr" $8E $68 $A0 $04 $00 $A4 $32 $32
+
+"Irish Flute.brr" $8E $68 $A0 $06 $00 $A4 $32 $32
+
+"Jazz Flute.brr" $8E $68 $A0 $07 $00 $A4 $32 $32
+
+"Oboe C3.brr" $8E $68 $A0 $04 $00 $A4 $32 $32
+"Oboe C4.brr" $8E $68 $A0 $06 $00 $A4 $32 $32
+"Oboe C5.brr" $8E $68 $A0 $06 $00 $A4 $32 $32
+"Oboe Soprano.brr" $8E $68 $A0 $07 $00 $A4 $32 $32
+
+"Panflute.brr" $8E $68 $A0 $06 $00 $A4 $32 $32
+
+"Tin Flute.brr" $8E $68 $A0 $06 $00 $A4 $32 $32
+
+"Welsh Flute.brr" $8E $68 $A0 $03 $00 $A4 $32 $32
+
+"Whistle Human.brr" $88 $68 $A0 $06 $00 $A4 $32 $32

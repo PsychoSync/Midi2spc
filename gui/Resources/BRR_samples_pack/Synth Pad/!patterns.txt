@@ -1,0 +1,71 @@
+"Bell Dreamer.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"Bell Pad C3.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+"Bell Pad C4.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"Blue Ocean.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+
+"Bowed Glass.brr" $AA $A0 $A0 $04 $00 $A4 $22 $22
+
+"Breathing Layer.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+
+"Bronze Pad.brr" $8A $00 $A0 $06 $00 $A4 $22 $22
+
+"Business Report.brr" $AF $A0 $A0 $08 $00 $A4 $22 $22
+
+"Choir Halo C2.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+"Choir Halo C3.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+"Choir Halo C5.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+
+"Dreamcast.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+
+"Eighty Pad C3.brr" $AA $A0 $A0 $04 $00 $A4 $22 $22
+"Eighty Pad C4.brr" $AA $A0 $A0 $04 $00 $A4 $22 $22
+"Eighty Pad C5.brr" $AA $80 $A0 $06 $00 $A4 $22 $22
+"Eighty Pad C6.brr" $AA $40 $A0 $08 $00 $A4 $22 $22
+
+"Fantavision.brr" $AF $68 $A0 $04 $00 $A4 $32 $32
+
+"Fifth Ensemble 80.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+"Fifth Ensemble 90.brr" $AA $A0 $A0 $03 $00 $A4 $22 $22
+
+"Fifth Episode.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+"Fifth Organ.brr" $AF $A0 $A0 $05 $00 $A4 $22 $22
+"Fifth Space.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+"Fifth Tide.brr" $AA $A0 $A0 $04 $00 $A4 $22 $22
+
+"Glass Ensemble.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+
+"New Mall.brr" $AF $68 $A0 $04 $00 $A4 $32 $32
+
+"Ninety Pad C4.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+"Ninety Pad C5.brr" $AA $A0 $A0 $04 $00 $A4 $22 $22
+
+"Oldroom Ensemble C2.brr" $AA $A0 $A0 $04 $00 $A4 $22 $22
+"Oldroom Ensemble C3.brr" $AA $A0 $A0 $04 $00 $A4 $22 $22
+"Oldroom Ensemble C4.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+
+"Pioneer Keys.brr" $AF $68 $A0 $04 $00 $A4 $32 $32
+
+"Player's Ensemble C3.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+"Player's Ensemble C4.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+"Player's Ensemble C5.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+
+"Polyquin.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+
+"Samlpad.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+
+"Satellite V.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+
+"Seventy Pad.brr" $AA $A0 $A0 $04 $00 $A4 $22 $22
+
+"Sineglass Clean.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+"Sineglass Dirty.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+
+"Sixty Pad.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+
+"Soundtrack.brr" $AF $A0 $A0 $04 $00 $A4 $22 $22
+
+"Spacial Aahs.brr" $AA $A0 $A0 $06 $00 $A4 $22 $22
+
+"Warm Pad.brr" $A6 $A0 $A0 $04 $00 $A4 $22 $22

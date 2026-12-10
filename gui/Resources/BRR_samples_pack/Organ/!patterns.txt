@@ -1,0 +1,14 @@
+"Accordeon Chorused.brr" $AA $A0 $A0 $08 $00 $A4 $2A $2A
+"Accordeon French.brr" $AA $A0 $A0 $08 $00 $A4 $2A $2A
+"Accordeon Italy.brr" $AA $A0 $A0 $08 $00 $A4 $2A $2A
+"Accordeon Reed.brr" $AA $60 $A0 $06 $00 $A4 $32 $32
+"Accordeon Tango.brr" $AA $60 $A0 $06 $00 $A4 $32 $32
+
+"Organ Drawbar.brr" $AF $60 $A0 $07 $00 $A4 $32 $32
+"Organ Elward.brr" $AF $60 $A0 $06 $00 $A4 $32 $32
+"Organ Percussive.brr" $AF $60 $A0 $07 $00 $A4 $32 $32
+"Organ Pipe.brr" $AF $60 $A0 $08 $00 $A4 $32 $32
+"Organ Reed.brr" $AF $60 $A0 $06 $00 $A4 $32 $32
+"Organ Rock.brr" $AF $60 $A0 $07 $00 $A4 $32 $32
+"Organ Rotary.brr" $AF $60 $A0 $06 $00 $A4 $32 $32
+"Organ Wind.brr" $AF $60 $A0 $06 $00 $A4 $32 $32

@@ -1,0 +1,64 @@
+"Clean Guitar.brr" $AF $2D $A0 $04 $00 $A4 $32 $32
+
+"Dirty Guitar Muted.brr" $AF $68 $A0 $08 $00 $A4 $22 $22
+"Dirty Guitar Sustain.brr" $AF $68 $A0 $06 $00 $A4 $22 $22
+
+"Distortion Guitar C2.brr" $AF $68 $A0 $04 $00 $A4 $22 $22
+"Distortion Guitar C3.brr" $AF $68 $A0 $08 $00 $A4 $22 $22
+"Distortion Guitar Muted.brr" $AF $78 $A0 $08 $00 $A4 $22 $22
+
+"Doom Guitar C2.brr" $AF $68 $A0 $04 $00 $A4 $22 $22
+"Doom Guitar C3.brr" $AF $68 $A0 $08 $00 $A4 $22 $22
+"Doom Guitar C4.brr" $AF $68 $A0 $08 $00 $A4 $22 $22
+"Doom Guitar C5.brr" $AF $68 $A0 $08 $00 $A4 $22 $22
+"Doom Guitar Muted.brr" $AF $08 $A0 $06 $00 $A4 $22 $22
+
+"Drifting Guitar C2.brr" $AF $68 $A0 $08 $00 $A4 $22 $22
+"Drifting Guitar C3.brr" $AF $68 $A0 $08 $00 $A4 $22 $22
+
+"Dulcimer.brr" $AF $6D $A0 $04 $00 $A4 $32 $32
+
+"European Guitar.brr" $AF $6D $A0 $07 $00 $A4 $32 $32
+
+"Funk Guitar C3.brr" $CF $0D $A0 $08 $00 $A4 $32 $32
+"Funk Guitar C4.brr" $CF $0D $A0 $08 $00 $A4 $32 $32
+"Funk Guitar C5.brr" $CF $0D $A0 $08 $00 $A4 $32 $32
+
+"Hawaiian Guitar C4.brr" $AF $2D $A0 $07 $00 $A4 $32 $32
+"Hawaiian Guitar C5.brr" $AF $2D $A0 $06 $00 $A4 $32 $32
+
+"Jazz Guitar C4.brr" $AF $2D $A0 $07 $00 $A4 $32 $32
+"Jazz Guitar C5.brr" $AF $2D $A0 $07 $00 $A4 $32 $32
+
+"Mandolin.brr" $AF $6D $A0 $07 $00 $A4 $32 $32
+
+"Muted Guitar.brr" $AF $2D $A0 $08 $00 $A4 $32 $32
+
+"Muted Spire.brr" $AF $78 $A0 $08 $00 $A4 $22 $22
+
+"Nylon Guitar C2.brr" $AF $6D $A0 $08 $00 $A4 $32 $32
+"Nylon Guitar C3.brr" $AF $6D $A0 $07 $00 $A4 $32 $32
+"Nylon Guitar C4.brr" $AF $6D $A0 $07 $00 $A4 $32 $32
+"Nylon Guitar C5.brr" $AF $6D $A0 $06 $00 $A4 $32 $32
+
+"Overdriven Guitar C4.brr" $AF $68 $A0 $04 $00 $A4 $22 $22
+"Overdriven Guitar C6.brr" $AF $68 $A0 $08 $00 $A4 $22 $22
+
+"Power Chord 1 Muted.brr" $AF $78 $A0 $06 $00 $A4 $22 $22
+"Power Chord 1 Sustain.brr" $AF $68 $A0 $06 $00 $A4 $22 $22
+"Power Chord 2 Muted.brr" $AF $78 $A0 $06 $00 $A4 $22 $22
+"Power Chord 2 Sustain.brr" $AF $68 $A0 $06 $00 $A4 $22 $22
+"Power Chord 3 C3.brr" $AF $68 $A0 $06 $00 $A4 $22 $22
+"Power Chord 3 C4.brr" $AF $68 $A0 $06 $00 $A4 $22 $22
+"Power Chord 3 C5.brr" $AF $68 $A0 $08 $00 $A4 $22 $22
+
+"Rock Guitar C2.brr" $AF $68 $A0 $06 $00 $A4 $22 $22
+"Rock Guitar C3.brr" $AF $68 $A0 $08 $00 $A4 $22 $22
+"Rock Guitar C4.brr" $AF $68 $A0 $07 $00 $A4 $22 $22
+"Rock Guitar C5.brr" $AF $68 $A0 $06 $00 $A4 $22 $22
+
+"Steel Guitar C3.brr" $AF $6D $A0 $05 $00 $A4 $32 $32
+"Steel Guitar C4.brr" $AF $6D $A0 $07 $00 $A4 $32 $32
+
+"Tremolo Guitar C3.brr" $AF $2D $A0 $03 $00 $A4 $32 $32
+"Tremolo Guitar C4.brr" $AF $2D $A0 $04 $00 $A4 $32 $32

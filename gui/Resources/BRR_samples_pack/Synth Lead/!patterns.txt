@@ -1,0 +1,63 @@
+"BassLead C3.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+"BassLead C4.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"Big Sawtooth.brr" $AF $68 $A0 $07 $00 $A4 $32 $32
+
+"Blown Bottle.brr" $AF $48 $A0 $04 $00 $A4 $32 $32
+
+"Calliope.brr" $AF $48 $A0 $07 $00 $A4 $32 $32
+
+"Charang.brr" $AF $6D $A0 $07 $00 $A4 $32 $32
+
+"Chorused Wave.brr" $AF $68 $A0 $08 $00 $A4 $32 $32
+
+"Cutoff Square.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"Duty Wave.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"False Positive.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"Fifth Chiptune.brr" $AF $28 $A0 $05 $00 $A4 $32 $32
+
+"Lead Modulation.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"Octaved Sawtooth.brr" $AF $68 $A0 $07 $00 $A4 $32 $32
+
+"Overdriven Square.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"Pulse Wave C4.brr" $AF $68 $A0 $08 $00 $A4 $32 $32
+"Pulse Wave C5.brr" $AF $48 $A0 $08 $00 $A4 $32 $32
+"Pulse Wave C6.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+
+"Resonant Square.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"Root Square.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"Saw Wave C3.brr" $AF $68 $A0 $08 $00 $A4 $32 $32
+"Saw Wave C4.brr" $AF $68 $A0 $07 $00 $A4 $32 $32
+"Saw Wave C5.brr" $AF $48 $A0 $07 $00 $A4 $28 $28
+"Saw Wave C6.brr" $AF $28 $A0 $06 $00 $A4 $28 $28
+
+"Sine Wave C4.brr" $AF $68 $A0 $03 $00 $A4 $32 $32
+"Sine Wave C5.brr" $AF $48 $A0 $06 $00 $A4 $2B $2B
+"Sine Wave C6.brr" $AF $28 $A0 $04 $00 $A4 $28 $28
+
+"Sineapple.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"Square Pops.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"Square Soft.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"Square Wave C3.brr" $AF $68 $A0 $07 $00 $A4 $32 $32
+"Square Wave C4.brr" $AF $68 $A0 $07 $00 $A4 $32 $32
+"Square Wave C5.brr" $AF $48 $A0 $07 $00 $A4 $2B $2B
+"Square Wave C6.brr" $AF $28 $A0 $06 $00 $A4 $28 $28
+
+"Synth Brass City.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+"Synth Brass Downtown.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+"Synth Brass Jam.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+"Synth Brass Lead.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+"Synth Brass Rave.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+"Synth Brass Soft.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"Synthetic Flute.brr" $8F $48 $A0 $07 $00 $A4 $32 $32

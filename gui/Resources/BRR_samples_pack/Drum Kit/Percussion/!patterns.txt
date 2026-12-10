@@ -1,0 +1,37 @@
+"Agogo C4.brr" $CF $0D $A0 $08 $00 $A4 $32 $32
+"Agogo C5.brr" $CF $0D $A0 $08 $00 $A4 $32 $32
+"Agogo C6.brr" $CF $0D $A0 $08 $00 $A4 $32 $32
+"Blip.brr" $CF $0D $A0 $08 $00 $A4 $32 $32
+"Cabasa.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Castanet Duo.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Castanet Solo.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Club Stick.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Conga Mute.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Conga Open.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Cowbell Hall.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Cowbell Mute.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Cowbell Open.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Cowbell Rim.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Cowbell Wood.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Cuica High.brr" $FF $E0 $A0 $06 $00 $A4 $32 $32
+"Cuica Low.brr" $FF $E0 $A0 $06 $00 $A4 $32 $32
+"Gangan.brr" $FF $E0 $A0 $08 $00 $A4 $32 $32
+"Jingle Bells.brr" $AF $2D $A0 $07 $A8 $A4 $32 $32
+"Maracas.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Metronome Bell.brr" $CF $0D $A0 $08 $00 $A4 $32 $32
+"Metronome Click.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Rainstick.brr" $8F $2A $A0 $07 $A8 $A4 $32 $32
+"Shaker 1.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Shaker 2.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Shaker 3.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Sleigh Bells.brr" $AF $2D $A0 $07 $A8 $A4 $32 $32
+"Snap.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Snare Military.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Tambourine 1.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Tambourine 2.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Tambourine 3.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32
+"Tambourine Roll.brr" $8F $40 $A0 $07 $A8 $A4 $32 $32
+"Triangle Open.brr" $AF $2D $A0 $07 $A8 $A4 $32 $32
+"Vibraslap.brr" $AF $2D $A0 $07 $A8 $A4 $32 $32
+"Whistle Long.brr" $AF $2D $A0 $07 $A8 $A4 $32 $32
+"Woodblock.brr" $FF $E0 $A0 $07 $A8 $A4 $32 $32

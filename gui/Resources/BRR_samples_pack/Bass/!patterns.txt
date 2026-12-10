@@ -1,0 +1,45 @@
+"Acid Bass.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+
+"Acoustic Bass C2.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+"Acoustic Bass C3.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+
+"Clean Bass.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+
+"Deep Bass 1.brr" $AF $28 $A0 $06 $00 $A4 $32 $32
+"Deep Bass 2.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+"Deep Bass 3.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+
+"Fretless Bass C2.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+"Fretless Bass C3.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+
+"Impact Bass.brr" $9F $28 $A0 $06 $00 $A4 $32 $32
+
+"Muted Bass.brr" $AF $28 $A0 $06 $00 $A4 $32 $32
+
+"Picked Bass 1.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+"Picked Bass 2.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+"Picked Bass 3.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+"Picked Bass 4.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+"Picked Bass 5.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+"Picked Bass 6.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+
+"Slap Bass 1.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+"Slap Bass 2.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+
+"Square Bass.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+
+"Synth Bass 1.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+"Synth Bass 2.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+"Synth Bass 3.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+"Synth Bass 4.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+"Synth Bass 5.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+"Synth Bass 6.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+"Synth Bass 7.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+"Synth Bass 8.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+"Synth Bass 9.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+"Synth Bass 10.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+"Synth Bass 11.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+
+"Triangle Bass.brr" $AF $28 $A0 $08 $00 $A4 $32 $32
+
+"Wet Bass.brr" $AF $28 $A0 $08 $00 $A4 $32 $32

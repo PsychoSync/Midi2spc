@@ -1,0 +1,36 @@
+"Acoustic Piano C2.brr" $AF $6D $A0 $08 $00 $A4 $32 $32
+"Acoustic Piano C3.brr" $AF $6D $A0 $08 $00 $A4 $32 $32
+"Acoustic Piano C4.brr" $AF $6D $A0 $08 $00 $A4 $32 $32
+"Acoustic Piano C5.brr" $AF $6D $A0 $08 $00 $A4 $32 $32
+
+"Buffet Piano.brr" $AF $6D $A0 $07 $00 $A4 $32 $32
+
+"Cembalo C3.brr" $AF $6D $A0 $06 $00 $A4 $32 $32
+"Cembalo C4.brr" $AF $6D $A0 $06 $00 $A4 $32 $32
+
+"Cheap Piano.brr" $AF $6D $A0 $07 $00 $A4 $32 $32
+
+"Clavinet Keys.brr" $AF $6D $A0 $08 $00 $A4 $32 $32
+"Clavinet Wahs.brr" $AF $6D $A0 $08 $00 $A4 $32 $32
+
+"Drop'in Ano.brr" $AF $6D $A0 $06 $00 $A4 $32 $32
+
+"Forte Piano C3.brr" $AF $6D $A0 $06 $00 $A4 $32 $32
+"Forte Piano C4.brr" $AF $6D $A0 $07 $00 $A4 $32 $32
+"Forte Piano C5.brr" $AF $6D $A0 $06 $00 $A4 $32 $32
+
+"Hammer Piano C2.brr" $AF $6D $A0 $04 $00 $A4 $32 $32
+"Hammer Piano C3.brr" $AF $6D $A0 $07 $00 $A4 $32 $32
+"Hammer Piano C4.brr" $AF $6D $A0 $07 $00 $A4 $32 $32
+"Hammer Piano C5.brr" $AF $6D $A0 $07 $00 $A4 $32 $32
+
+"Hard Times.brr" $AF $6D $A0 $07 $00 $A4 $32 $32
+
+"Harpsichord.brr" $AF $6D $A0 $06 $00 $A4 $32 $32
+
+"Honky Tonk.brr" $AF $6D $A0 $08 $00 $A4 $32 $32
+
+"Octaved Piano.brr" $AF $6D $A0 $04 $00 $A4 $32 $32
+
+"Rhodos EPiano C4.brr" $AF $6D $A0 $07 $00 $A4 $32 $32
+"Rhodos EPiano C5.brr" $AF $6D $A0 $07 $00 $A4 $22 $22

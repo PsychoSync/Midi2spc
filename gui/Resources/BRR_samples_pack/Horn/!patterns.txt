@@ -1,0 +1,53 @@
+"Big Brass Festival.brr" $AF $68 $A0 $07 $00 $A4 $32 $32
+
+"Brass Audience.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+"Brass Ensemble.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+"Brass Fare.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+"Brass n Strings.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+"Brass Section.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+"Brass Section.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+"Brass Stadium.brr" $AF $68 $A0 $08 $00 $A4 $32 $32
+"Brass Trio.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"Cornet Horn.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"English Horn.brr" $AF $68 $A0 $07 $00 $A4 $32 $32
+
+"Fiscorn.brr" $AF $68 $A0 $07 $00 $A4 $32 $32
+
+"Flugel Horn.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"French Horn.brr" $AF $68 $A0 $07 $00 $A4 $32 $32
+
+"German Horn.brr" $AF $68 $A0 $07 $00 $A4 $32 $32
+
+"Horn Section.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"Italian Horn.brr" $AF $68 $A0 $07 $00 $A4 $32 $32
+
+"Muted Trumpet.brr" $AF $28 $A0 $06 $00 $A4 $32 $32
+
+"Sax Alto.brr" $AF $68 $A0 $07 $00 $A4 $32 $32
+"Sax Bajo.brr" $AF $68 $A0 $07 $00 $A4 $32 $32
+"Sax Baritone.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+"Sax Comedy.brr" $AF $68 $A0 $07 $00 $A4 $32 $32
+"Sax Duo.brr" $AF $68 $A0 $08 $00 $A4 $32 $32
+"Sax Muted.brr" $AF $68 $A0 $08 $00 $A4 $32 $32
+"Sax Soprano.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+"Sax Synthesis.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+"Sax Tenor.brr" $AF $68 $A0 $07 $00 $A4 $32 $32
+
+"Soprano Horn.brr" $AF $68 $A0 $07 $00 $A4 $32 $32
+
+"Spanish Horn.brr" $AF $68 $A0 $07 $00 $A4 $32 $32
+
+"Tripple Horn.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"Trombone C2.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+"Trombone C3.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+"Trombone C4.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"Trumpet C4.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+"Trumpet C5.brr" $AF $68 $A0 $06 $00 $A4 $32 $32
+
+"Tuba.brr" $AF $68 $A0 $06 $00 $A4 $32 $32

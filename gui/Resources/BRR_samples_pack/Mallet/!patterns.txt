@@ -1,0 +1,47 @@
+"Celesta C3.brr" $AF $6D $A0 $08 $00 $A4 $32 $32
+"Celesta C4.brr" $AF $6D $A0 $06 $00 $A4 $32 $32
+
+"Chimaphone C4.brr" $AF $6D $A0 $08 $00 $A4 $32 $32
+"Chimaphone C5.brr" $AF $6D $A0 $08 $00 $A4 $32 $32
+
+"Church Bell.brr" $AF $6D $A0 $08 $00 $A4 $32 $32
+
+"Fifth Mallet.brr" $AF $50 $A0 $05 $00 $A4 $32 $32
+
+"Glockenspiel.brr" $AF $6D $A0 $08 $00 $A4 $32 $32
+
+"Kalimba.brr" $AF $6D $A0 $08 $00 $A4 $32 $32
+
+"Marimba C3.brr" $AF $2D $A0 $08 $00 $A4 $32 $32
+"Marimba C4.brr" $AF $6D $A0 $07 $00 $A4 $32 $32
+"Marimba C5.brr" $AF $6D $A0 $06 $00 $A4 $32 $32
+
+"Music Box C3.brr" $AF $6D $A0 $07 $00 $A4 $32 $32
+"Music Box C4.brr" $AF $6D $A0 $06 $00 $A4 $32 $32
+"Music Box C5.brr" $AF $6D $A0 $07 $00 $A4 $32 $32
+"Music Box Duo.brr" $AF $6D $A0 $06 $00 $A4 $32 $32
+"Music Box Solo.brr" $AF $6D $A0 $06 $00 $A4 $32 $32
+"Music Cube.brr" $AF $6D $A0 $07 $00 $A4 $32 $32
+"Music Piece.brr" $AF $6D $A0 $08 $00 $A4 $32 $32
+
+"Muted Bell.brr" $AF $6D $A0 $06 $00 $A4 $32 $32
+
+"Percussive Solo.brr" $AF $6D $A0 $06 $00 $A4 $32 $32
+
+"Semantron.brr" $AF $6D $A0 $08 $00 $A4 $32 $32
+
+"Thumb Piano.brr" $AF $6D $A0 $06 $00 $A4 $32 $32
+
+"Tubular Bell.brr" $AF $6D $A0 $08 $00 $A4 $32 $32
+
+"Vibraphone C2.brr" $AF $6D $A0 $06 $00 $A4 $32 $32
+"Vibraphone C3.brr" $AF $6D $A0 $06 $00 $A4 $32 $32
+"Vibraphone C4.brr" $AF $6D $A0 $06 $00 $A4 $32 $32
+"Vibraphone C5.brr" $AF $6D $A0 $06 $00 $A4 $32 $32
+
+"Wide Marimba.brr" $BF $2D $A0 $06 $00 $A4 $32 $32
+
+"Xylophone C3.brr" $BF $2D $A0 $07 $00 $A4 $32 $32
+"Xylophone C4.brr" $BF $2D $A0 $07 $00 $A4 $32 $32
+
+"Xylorimba.brr" $AF $6D $A0 $06 $00 $A4 $32 $32

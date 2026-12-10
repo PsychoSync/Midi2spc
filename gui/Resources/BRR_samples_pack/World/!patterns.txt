@@ -1,0 +1,58 @@
+"Bagpipe.brr" $8E $68 $A0 $04 $00 $A4 $32 $32
+
+"Bamboo Flute.brr" $8E $68 $A0 $06 $00 $A4 $32 $32
+
+"Bangdi.brr" $8E $68 $A0 $06 $00 $A4 $32 $32
+
+"Bansuri.brr" $8E $68 $A0 $07 $00 $A4 $32 $32
+
+"Daegeum.brr" $8E $68 $A0 $07 $00 $A4 $32 $32
+
+"Dizi.brr" $8E $68 $A0 $06 $00 $A4 $32 $32
+
+"Erhu.brr" $8E $68 $A0 $06 $00 $A4 $32 $32
+
+"Guqin.brr" $AF $2D $A0 $04 $00 $A4 $32 $32
+
+"Haegeum.brr" $8E $68 $A0 $07 $00 $A4 $32 $32
+
+"Hotchiku.brr" $8E $68 $A0 $06 $00 $A4 $32 $32
+
+"Kokyuu.brr" $8E $68 $A0 $07 $00 $A4 $32 $32
+
+"Koto.brr" $AF $6D $A0 $06 $00 $A4 $32 $32
+
+"Latfiol.brr" $8E $68 $A0 $06 $00 $A4 $32 $32
+
+"Lyre.brr" $8E $68 $A0 $06 $00 $A4 $32 $32
+
+"Oud.brr" $AF $6D $A0 $07 $00 $A4 $32 $32
+
+"Pipa.brr" $AF $6D $A0 $08 $00 $A4 $32 $32
+
+"Pochette.brr" $8E $68 $A0 $03 $00 $A4 $32 $32
+
+"Ryuteki.brr" $8E $68 $A0 $06 $00 $A4 $32 $32
+
+"Saz.brr" $AF $6D $A0 $07 $00 $A4 $32 $32
+
+"Setar.brr" $AF $6D $A0 $06 $00 $A4 $32 $32
+
+"Shakuhachi C3.brr" $8E $68 $A0 $06 $00 $A4 $32 $32
+
+"Shakuhachi C4.brr" $8E $68 $A0 $07 $00 $A4 $28 $28
+
+"Shamisen.brr" $AF $6D $A0 $06 $00 $A4 $32 $32
+
+"Shenhai.brr" $8E $68 $A0 $06 $00 $A4 $32 $32
+
+"Suling.brr" $8E $68 $A0 $06 $00 $A4 $28 $28
+
+"Taisho.brr" $AF $6D $A0 $06 $00 $A4 $32 $32
+
+"Tsume C3.brr" $AF $6D $A0 $06 $00 $A4 $32 $32
+"Tsume C4.brr" $AF $6D $A0 $06 $00 $A4 $32 $32
+
+"Xindi.brr" $8E $68 $A0 $06 $00 $A4 $32 $32
+
+"Zurna.brr" $8E $68 $A0 $06 $00 $A4 $32 $32
