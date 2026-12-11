@@ -83,6 +83,24 @@ EchoOptimizationResult EchoOptimizer::optimize(
     result.song = source;
     result.aramBudget = budget;
 
+    if (source.source_format != ir::SourceFormat::Midi) {
+        // The MIDI heuristic below removes same-pitch, quieter notes from other
+        // tracks. In a tracker song those are real parts, so only the echo the
+        // detector found is applied.
+        if (source.echo_hint.active) {
+            const TrackerEchoHint& hint = source.echo_hint;
+            result.parameters.edl = std::clamp(hint.edl, 1, 15);
+            result.parameters.efb = std::clamp(hint.efb, 1, 127);
+            result.parameters.evolLeft = std::clamp(hint.evol, 1, 127);
+            result.parameters.evolRight = result.parameters.evolLeft;
+            result.parameters.fir = {6, 12, 24, 44, 24, 12, 6, 0};
+            result.echoAramBytes =
+                static_cast<std::size_t>(result.parameters.edl) * 2'048;
+            result.aramBudget.echo_buffer = result.echoAramBytes;
+        }
+        return result;
+    }
+
     const int maximumEdl =
         std::clamp(config_.maxEchoDelay, 0, 15);
     if (!config_.extractHardwareEcho || maximumEdl == 0) {

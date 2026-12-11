@@ -357,6 +357,14 @@ std::vector<std::uint8_t> assembleInterpreter(
     a.bytes({0xE4, 0x14, 0xC4, 0x11});  // $11 = target high
     a.jump(0x5F, "loop");
 
+    // Jump lo, hi: continue the sequence at lo/hi (the loop back to the start).
+    a.label("jump");
+    fetchTo(a, 0x13);
+    fetchTo(a, 0x14);
+    a.bytes({0xE4, 0x13, 0xC4, 0x10});  // $10 = target low
+    a.bytes({0xE4, 0x14, 0xC4, 0x11});  // $11 = target high
+    a.jump(0x5F, "loop");
+
     // Return: restore the pointer pushed by Call.
     a.label("ret");
     a.bytes({0xAE, 0xC4, 0x11});    // POP A; $11 = A
@@ -559,7 +567,7 @@ std::vector<std::uint8_t> assembleInterpreter(
     for (const char* handler : {
              "end", "wait", "dspw", "note", "noff",
              "call", "ret", "patch", "setvoice", "release",
-             "notemono", "setsample"}) {
+             "notemono", "setsample", "jump"}) {
         a.address(handler);
     }
 
@@ -786,6 +794,16 @@ private:
         const CompactSequenceEvent& event,
         std::uint8_t base
     ) {
+        if (event.controller == kTrackerStereoController) {
+            // Left and right volume registers, as a note start writes them.
+            bytes.insert(bytes.end(), {
+                SpcOp::DspWrite, base,
+                static_cast<std::uint8_t>(std::clamp(event.velocityLeft, 0, 127)),
+                SpcOp::DspWrite, static_cast<std::uint8_t>(base + 1),
+                static_cast<std::uint8_t>(std::clamp(event.velocityRight, 0, 127))
+            });
+            return;
+        }
         const auto value = static_cast<std::uint8_t>(
             std::clamp(event.value, 0, 127)
         );
@@ -993,7 +1011,31 @@ SpcDriverImage encodeSpcDriver(
         }
     };
 
+    // Loop target: the first bar that starts at or after the loop start. The
+    // wait to its start is emitted first and the address is taken after it, so
+    // a jump lands on the bar's events with no extra wait.
+    const auto barStartMilliseconds = [](const SequenceBar& bar) {
+        return bar.events.empty()
+            ? std::llround(bar.startMilliseconds)
+            : std::llround(
+                  bar.events.front().milliseconds + kTieBias
+              );
+    };
+    const std::int64_t loopStartMilliseconds =
+        std::llround(parameters.loop.startMilliseconds);
+    bool loopFound = false;
+    std::int64_t loopTargetMilliseconds = 0;
+    std::size_t loopOffset = 0;
+
     for (const SequenceBar& bar : compaction.mainBars) {
+        if (parameters.loop.enabled && !loopFound &&
+            barStartMilliseconds(bar) >= loopStartMilliseconds) {
+            loopFound = true;
+            loopTargetMilliseconds = barStartMilliseconds(bar);
+            main.forget();
+            main.waitUntil(loopTargetMilliseconds);
+            loopOffset = main.bytes.size();
+        }
         const bool call =
             bar.events.empty() &&
             bar.signature < routines.size();
@@ -1044,7 +1086,31 @@ SpcDriverImage encodeSpcDriver(
             }
         }
     }
-    main.bytes.push_back(SpcOp::End);
+    if (loopFound) {
+        // The song ends at durationMilliseconds. The window repeats, so the
+        // jump is taken after the rest of the window: the target comes
+        // (targetMs - loopStart) after the end, as it does in the first pass
+        // after the window's start.
+        main.waitUntil(std::llround(parameters.loop.durationMilliseconds));
+        std::int64_t pending =
+            loopTargetMilliseconds - loopStartMilliseconds;
+        while (pending > 0) {
+            const std::int64_t chunk = std::min<std::int64_t>(255, pending);
+            main.bytes.push_back(SpcOp::Wait);
+            main.bytes.push_back(static_cast<std::uint8_t>(chunk));
+            pending -= chunk;
+        }
+        const auto target = static_cast<std::uint16_t>(
+            mainAddress + loopOffset
+        );
+        main.bytes.insert(main.bytes.end(), {
+            SpcOp::Jump,
+            static_cast<std::uint8_t>(target & 0xFF),
+            static_cast<std::uint8_t>(target >> 8)
+        });
+    } else {
+        main.bytes.push_back(SpcOp::End);
+    }
 
     std::vector<std::uint8_t> code =
         assembleInterpreter(parameters, mainAddress, sampleTable);

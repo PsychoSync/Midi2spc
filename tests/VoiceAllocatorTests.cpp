@@ -161,3 +161,110 @@ TEST_CASE("Voice steals take a released sustain tail before a held note",
     REQUIRE(released != result.allocations.end());
     REQUIRE(released->durationTicks == 150);
 }
+
+namespace {
+
+// A tracker song at 125 BPM, 24 ticks per quarter: 20 ms per tick.
+midi2spc::SongIR trackerSongForAllocation(int tracks) {
+    midi2spc::SongIR song;
+    song.source_format = midi2spc::ir::SourceFormat::It;
+    song.ticks_per_quarter_note = 24;
+    song.tempo_events.push_back({0, 125.0});
+    for (int index = 0; index < tracks; ++index) {
+        song.tracks.push_back({index, "Track", {}, 100});
+    }
+    return song;
+}
+
+} // namespace
+
+TEST_CASE("A tracker note takes a quiet channel over one still ringing out",
+          "[voice][tracker][tails]") {
+    midi2spc::SongIR song = trackerSongForAllocation(1);
+    song.duration_ticks = 48;
+    song.tracks[0].notes.push_back({0, 24, 60, 100, 0});
+    song.tracks[0].notes.push_back({24, 24, 62, 100, 0});
+
+    const midi2spc::VoiceAllocationResult result =
+        midi2spc::VoiceAllocator(midi2spc::OptimizerConfig{}).allocate(song);
+    const auto first = std::find_if(
+        result.allocations.begin(),
+        result.allocations.end(),
+        [](const midi2spc::AllocatedVoice& voice) { return voice.pitch == 60; }
+    );
+    const auto second = std::find_if(
+        result.allocations.begin(),
+        result.allocations.end(),
+        [](const midi2spc::AllocatedVoice& voice) { return voice.pitch == 62; }
+    );
+    REQUIRE(first != result.allocations.end());
+    REQUIRE(second != result.allocations.end());
+    // The first note is still releasing, so the second takes a free channel.
+    CHECK(second->channel != first->channel);
+}
+
+TEST_CASE("A tracker note reusing a just-released channel waits out the key-off",
+          "[voice][tracker][reuse]") {
+    // Eight notes end at tick 24 on eight channels. The ninth note starts at
+    // 24, so every free channel was released just now and must wait out its
+    // key-off before it can take one.
+    midi2spc::SongIR song = trackerSongForAllocation(8);
+    song.duration_ticks = 48;
+    for (int track = 0; track < 8; ++track) {
+        song.tracks[static_cast<std::size_t>(track)].notes.push_back(
+            {0, 24, 48 + track, 100, track}
+        );
+    }
+    song.tracks[0].notes.push_back({24, 24, 72, 100, 0});
+
+    const midi2spc::VoiceAllocationResult result =
+        midi2spc::VoiceAllocator(midi2spc::OptimizerConfig{}).allocate(song);
+    const auto ninth = std::find_if(
+        result.allocations.begin(),
+        result.allocations.end(),
+        [](const midi2spc::AllocatedVoice& voice) { return voice.pitch == 72; }
+    );
+    REQUIRE(ninth != result.allocations.end());
+    CHECK(ninth->startTick > 24);
+    CHECK(ninth->startTick < 48);
+}
+
+TEST_CASE("A pattern channel returns to its home voice on each repeat",
+          "[voice][tracker][stable]") {
+    // Channel 0 plays more notes than channel 1, so it gets voice 0 and channel
+    // 1 gets voice 1. Each repeat plays the same notes after a quiet gap.
+    midi2spc::SongIR song = trackerSongForAllocation(2);
+    song.duration_ticks = 240;
+    const auto add = [&](int channel, std::int64_t start, int pitch) {
+        midi2spc::Note note;
+        note.start_tick = start;
+        note.duration_ticks = 10;
+        note.pitch = pitch;
+        note.velocity = 100;
+        note.channel = channel;
+        note.pattern_channel = channel;
+        song.tracks[static_cast<std::size_t>(channel)].notes.push_back(note);
+    };
+    for (const std::int64_t repeat : {0, 120}) {
+        add(0, repeat, 60);
+        add(1, repeat + 4, 64);
+        add(0, repeat + 20, 62);
+    }
+
+    const midi2spc::VoiceAllocationResult result =
+        midi2spc::VoiceAllocator(midi2spc::OptimizerConfig{}).allocate(song);
+    const auto voiceAt = [&](std::int64_t start, int pitch) {
+        const auto found = std::find_if(
+            result.allocations.begin(),
+            result.allocations.end(),
+            [&](const midi2spc::AllocatedVoice& voice) {
+                return voice.startTick == start && voice.pitch == pitch;
+            }
+        );
+        return found == result.allocations.end() ? -1 : found->channel;
+    };
+    CHECK(voiceAt(0, 60) == voiceAt(120, 60));
+    CHECK(voiceAt(4, 64) == voiceAt(124, 64));
+    CHECK(voiceAt(20, 62) == voiceAt(140, 62));
+    CHECK(voiceAt(0, 60) != voiceAt(4, 64));
+}

@@ -179,6 +179,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, copy) NSArray<NSNumber *> *splitPartLengthsBars;
 @property(nonatomic, copy) NSDictionary<NSString *, NSNumber *> *mergedTrackTargets;
 @property(nonatomic, copy) NSDictionary<NSString *, NSString *> *drumSampleAssignments;
+@property(nonatomic) BOOL detectEchoChannels;
 @property(nonatomic) BOOL enableDrumBaking;
 @property(nonatomic) NSUInteger drumBakeBudgetBytes;
 @property(nonatomic) NSInteger drumBakeMinHits;

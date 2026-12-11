@@ -22,6 +22,10 @@ add_executable(midi2spc_tests
     SoundFontTests.cpp
     DrumBakerTests.cpp
     ProceduralSynthTests.cpp
+    TrackerLoaderTests.cpp
+    TrackerSamplePipelineTests.cpp
+    TrackerUnrollerTests.cpp
+    TrackerEndToEndTests.cpp
 )
 
 target_compile_definitions(midi2spc_tests

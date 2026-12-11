@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <memory>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -97,6 +98,9 @@ struct SpcCompilationResult {
     std::size_t rawSequenceBytes = 0;
     std::size_t sequenceSubroutines = 0;
     std::size_t sequenceLoops = 0;
+    // True when the lossless sequence did not fit and quantization and
+    // controller thinning were applied.
+    bool sequenceThinned = false;
     std::size_t inputNoteCount = 0;
     std::size_t emittedNoteOnCount = 0;
     std::map<int, std::size_t> emittedPitchCounts;
@@ -118,6 +122,16 @@ struct SpcCompilationResult {
     std::vector<std::string> warnings;
     std::vector<std::string> blockers;
 };
+
+// Tracker songs: the allocation a controller event at `tick` on `track`
+// belongs to. That is the latest-started voice on the track that covers the
+// tick (start <= tick < end). Failing that, the latest voice started before
+// the tick. Nothing when no voice on the track has started yet.
+[[nodiscard]] std::optional<std::size_t> trackerControllerAllocation(
+    const std::vector<AllocatedVoice>& allocations,
+    int track,
+    std::int64_t tick
+);
 
 class SpcCompiler {
 public:

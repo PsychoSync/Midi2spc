@@ -337,13 +337,19 @@ CompilationResult Compiler::compile(
     }
 
     CompilationResult result;
-    result.sourceSong =
-        DrumDetector::detect(
-            song,
-            config.drumTrackOverrides
-        );
-    result.drumKit =
-        DrumDetector::analyze(result.sourceSong);
+    // Drum detection reads MIDI channel and track structure, so tracker
+    // channels are used as they are.
+    if (song.source_format == ir::SourceFormat::Midi) {
+        result.sourceSong =
+            DrumDetector::detect(
+                song,
+                config.drumTrackOverrides
+            );
+        result.drumKit =
+            DrumDetector::analyze(result.sourceSong);
+    } else {
+        result.sourceSong = song;
+    }
     SongIR enabledSong = result.sourceSong;
     std::map<std::string, bool> usableAssignments;
     const auto usable = [&](const std::string& path) {
@@ -359,6 +365,7 @@ CompilationResult Compiler::compile(
             return note.is_percussion ? config.disablePercussionNotes : config.disableMelodicNotes;
         });
         if (config.autoAssignBundledSamples &&
+            enabledSong.source_format == ir::SourceFormat::Midi &&
             !track.isDrumTrack) {
             int preferredPitch = 60;
             if (!track.notes.empty()) {
@@ -479,7 +486,8 @@ CompilationResult Compiler::compile(
                 note.bundled_sample_path =
                     assignment->second;
             } else if (
-                config.autoAssignBundledSamples
+                config.autoAssignBundledSamples &&
+                enabledSong.source_format == ir::SourceFormat::Midi
             ) {
                 const auto automatic =
                     sampleBank_->bestDrumSample(
@@ -602,24 +610,33 @@ CompilationResult Compiler::compile(
     );
 
     auto phase = std::chrono::steady_clock::now();
-    ChordMergeResult merged =
-        ChordMerger(config).merge(enabledSong);
+    // Chord merging assumes MIDI track structure. Tracker channels keep their
+    // own per-channel pitch and volume effects, so they skip it.
+    ChordMergeResult merged;
+    if (enabledSong.source_format == ir::SourceFormat::Midi) {
+        merged = ChordMerger(config).merge(enabledSong);
+    } else {
+        merged.song = enabledSong;
+    }
     result.chordMergeMilliseconds =
         elapsedMilliseconds(phase);
-    DrumBakeResult drumBake =
-        DrumBaker(config, sampleBank_.get()).bake(
-            merged.song,
-            static_cast<int>(merged.recipes.size())
+    // Drum baking mixes the bundled drum samples, so it applies to MIDI only.
+    if (merged.song.source_format == ir::SourceFormat::Midi) {
+        DrumBakeResult drumBake =
+            DrumBaker(config, sampleBank_.get()).bake(
+                merged.song,
+                static_cast<int>(merged.recipes.size())
+            );
+        merged.song = std::move(drumBake.song);
+        merged.recipes.insert(
+            merged.recipes.end(),
+            drumBake.recipes.begin(),
+            drumBake.recipes.end()
         );
-    merged.song = std::move(drumBake.song);
-    merged.recipes.insert(
-        merged.recipes.end(),
-        drumBake.recipes.begin(),
-        drumBake.recipes.end()
-    );
-    merged.aramBudget.brr_sample_pool +=
-        drumBake.report.bakedBytes;
-    result.drumBaking = std::move(drumBake.report);
+        merged.aramBudget.brr_sample_pool +=
+            drumBake.report.bakedBytes;
+        result.drumBaking = std::move(drumBake.report);
+    }
     result.mergedSamples = merged.recipes;
     phase = std::chrono::steady_clock::now();
     result.echo =

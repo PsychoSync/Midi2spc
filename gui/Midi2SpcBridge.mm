@@ -1,6 +1,8 @@
 #import "Midi2SpcBridge.h"
 
 #include "midi2spc/SongIR.h"
+#include "midi2spc/SongLoader.h"
+#include "midi2spc/TrackerCompile.h"
 #include "midi2spc/Compiler.h"
 #include "midi2spc/DrumBaker.h"
 #include "midi2spc/SoundFontBank.h"
@@ -49,6 +51,23 @@ struct SongConversionRun {
     midi2spc::SoundFontConversionHooks hooks;
     midi2spc::SpcCompilationResult spc;
 };
+
+// Loads an analysis's song with the config that analysis was run with, so the
+// track indices match. An analysis with no registered config loads with the
+// default config.
+midi2spc::SongIR loadSongForAnalysis(Midi2SpcAnalysis *analysis) {
+    midi2spc::OptimizerConfig config;
+    {
+        std::lock_guard lock(previewRegistryMutex);
+        const auto found = previewOptimizerRegistry.find(
+            reinterpret_cast<std::uintptr_t>((__bridge void *)analysis)
+        );
+        if (found != previewOptimizerRegistry.end()) {
+            config = found->second;
+        }
+    }
+    return midi2spc::loadSongAsSongIR(analysis.sourcePath.UTF8String, config);
+}
 
 std::shared_ptr<const midi2spc::SampleBank> bundledSampleBank() {
     static const std::shared_ptr<const midi2spc::SampleBank> bank = [] {
@@ -558,6 +577,7 @@ void appendAdaptivePreview(
     config.drumBakeWindowTicks = 15;
     config.drumBakeDbStep = 2.5;
     config.drumBakeSampleRate = 16'000;
+    config.detectEchoChannels = NO;
     config.disabledTrackEffects = @{};
     config.isolatedPartStartTick = -1;
     config.isolatedPartEndTick = -1;
@@ -768,9 +788,6 @@ void applySoundFontRow(
         if (filePath.empty()) {
             throw std::invalid_argument("MIDI file path is empty");
         }
-
-        midi2spc::SongIR parsedSong =
-            midi2spc::parseMidiFile(filePath);
 
         Midi2SpcOptimizerConfig *effectiveOptimizerConfig =
             optimizerConfig ?: [Midi2SpcOptimizerConfig defaultConfig];
@@ -1026,6 +1043,8 @@ void applySoundFontRow(
             effectiveOptimizerConfig.drumBakeDbStep;
         optimizerConfigCpp.drumBakeSampleRate =
             static_cast<int>(effectiveOptimizerConfig.drumBakeSampleRate);
+        optimizerConfigCpp.detectEchoChannels =
+            effectiveOptimizerConfig.detectEchoChannels;
         for (NSString *trackString in
              effectiveOptimizerConfig
                  .disabledTrackEffects) {
@@ -1062,6 +1081,7 @@ void applySoundFontRow(
             midi2spc::disableOptionalOptimizations(
                 optimizerConfigCpp
             );
+            optimizerConfigCpp.detectEchoChannels = false;
         }
         for (NSNumber *note in
              effectiveOptimizerConfig.mutedDrumNotes) {
@@ -1075,6 +1095,11 @@ void applySoundFontRow(
                 )
             );
         }
+        midi2spc::SongIR parsedSong =
+            midi2spc::loadSongAsSongIR(
+                filePath,
+                optimizerConfigCpp
+            );
         optimizerConfigCpp.drumTrackOverrides.assign(
             parsedSong.tracks.size(),
             0
@@ -1165,11 +1190,18 @@ void applySoundFontRow(
             optimizerConfigCpp.soundFontConversionHooks = &run->hooks;
         }
 
+        // Tracker songs take the fitting conversion, which lowers the sample
+        // rate when the image overflows ARAM, the same as the CLI.
         midi2spc::CompilationResult compilation =
-            midi2spc::Compiler(bundledSampleBank()).compile(
-                parsedSong,
-                optimizerConfigCpp
-            );
+            parsedSong.source_format == midi2spc::ir::SourceFormat::Midi
+                ? midi2spc::Compiler(bundledSampleBank()).compile(
+                      parsedSong,
+                      optimizerConfigCpp
+                  )
+                : midi2spc::compileTrackerFile(
+                      parsedSong.source_path,
+                      optimizerConfigCpp
+                  ).compilation;
         const midi2spc::EchoOptimizationResult& echoResult =
             compilation.echo;
         const midi2spc::ChannelPackingResult& packingResult =
@@ -1959,8 +1991,11 @@ void applySoundFontRow(
         song = songEntry->second;
         config = configEntry->second;
     }
+    // Tracker songs take the fitting conversion, as in the analysis path.
     const midi2spc::CompilationResult compilation =
-        midi2spc::Compiler(bundledSampleBank()).compile(*song, *config);
+        song->source_format == midi2spc::ir::SourceFormat::Midi
+            ? midi2spc::Compiler(bundledSampleBank()).compile(*song, *config)
+            : midi2spc::compileTrackerFile(song->source_path, *config).compilation;
     if (!compilation.spc.data.empty()) {
         analysis.compiledSpcData = [NSData
             dataWithBytes:compilation.spc.data.data()
@@ -2037,8 +2072,9 @@ void applySoundFontRow(
                 config = found->second;
             }
             const midi2spc::SongIR song =
-                midi2spc::parseMidiFile(
-                    analysis.sourcePath.UTF8String
+                midi2spc::loadSongAsSongIR(
+                    analysis.sourcePath.UTF8String,
+                    config
                 );
             std::vector<short> pcm;
             std::size_t segments = 0;
@@ -2170,9 +2206,7 @@ void applySoundFontRow(
             );
         }
         midi2spc::SongIR previewSong =
-            midi2spc::parseMidiFile(
-                analysis.sourcePath.UTF8String
-            );
+            loadSongForAnalysis(analysis);
         std::vector<std::int8_t> overrides(
             previewSong.tracks.size(),
             0
@@ -2368,9 +2402,7 @@ void applySoundFontRow(
             );
         }
         midi2spc::SongIR original =
-            midi2spc::parseMidiFile(
-                analysis.sourcePath.UTF8String
-            );
+            loadSongForAnalysis(analysis);
         const midi2spc::Track* sourceTrack =
             nullptr;
         for (const midi2spc::Track& track :
@@ -2590,8 +2622,7 @@ void applySoundFontRow(
         }
 
         // The note supplies the program and bank the row's zones come from.
-        const midi2spc::SongIR song =
-            midi2spc::parseMidiFile(analysis.sourcePath.UTF8String);
+        const midi2spc::SongIR song = loadSongForAnalysis(analysis);
         const midi2spc::Note *template_note = nullptr;
         int templateTrack = 0;
         for (const midi2spc::Track &source : song.tracks) {
@@ -2699,8 +2730,9 @@ void applySoundFontRow(
                 config = found->second;
             }
             const midi2spc::SongIR song =
-                midi2spc::parseMidiFile(
-                    analysis.sourcePath.UTF8String
+                midi2spc::loadSongAsSongIR(
+                    analysis.sourcePath.UTF8String,
+                    config
                 );
             std::vector<short> pcm;
             std::size_t segments = 0;
@@ -2832,9 +2864,7 @@ void applySoundFontRow(
         (NSArray<NSNumber *> *)trackIndices {
     try {
         midi2spc::SongIR song =
-            midi2spc::parseMidiFile(
-                analysis.sourcePath.UTF8String
-            );
+            loadSongForAnalysis(analysis);
         std::vector<int> indices;
         for (NSNumber *index in trackIndices) {
             indices.push_back(
@@ -3318,7 +3348,7 @@ NSData *MonoWavData(const std::vector<std::int16_t> &pcm, int sampleRate) {
         }
     }
 
-    const midi2spc::SongIR song = midi2spc::parseMidiFile(analysis.sourcePath.UTF8String);
+    const midi2spc::SongIR song = loadSongForAnalysis(analysis);
     const midi2spc::Note *templateNote = nullptr;
     for (const midi2spc::Track &source : song.tracks) {
         for (const midi2spc::Note &note : source.notes) {

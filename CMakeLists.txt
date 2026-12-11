@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.20)
 project(midi2spc
     VERSION 0.1.0
     DESCRIPTION "MIDI to SNES SPC intermediate converter"
-    LANGUAGES CXX
+    LANGUAGES C CXX
 )
 
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
@@ -42,6 +42,9 @@ add_library(snes_spc_library STATIC
     ${snes_spc_SOURCE_DIR}/snes_spc/dsp.cpp
 )
 add_library(snes_spc::emulator ALIAS snes_spc_library)
+
+# Tracker module loading (MOD, S3M, XM, IT). Loader-only use; see the file.
+include(cmake/Libxmp.cmake)
 target_include_directories(snes_spc_library
     PUBLIC
         ${snes_spc_SOURCE_DIR}/snes_spc
@@ -67,6 +70,15 @@ endfunction()
 
 midi2spc_optimize(midifile)
 midi2spc_optimize(snes_spc_library)
+midi2spc_optimize(xmp_static)
+# Third-party code: libxmp's Debug flags add -DDEBUG, which logs every loader
+# probe to stderr. Cancel it, and keep the warning suppression.
+target_compile_options(xmp_static PRIVATE
+    -UDEBUG
+    -U_DEBUG
+    -Wno-shorten-64-to-32
+    -Wno-tautological-compare
+)
 
 add_subdirectory(core)
 add_subdirectory(cli)

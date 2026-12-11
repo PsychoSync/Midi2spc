@@ -73,7 +73,16 @@ struct SampleEntry {
     int brrShare = -1;
     bool procedural = false;
     bool proceduralEcho = false;
+    // Tracker samples: a note played from this sample sends it through the
+    // S-DSP echo.
+    bool echoSend = false;
     int vibratoStep = 0;
+    // Embedded (tracker) samples. embeddedEntry is the index into
+    // SongIR::embedded_samples. An alias (aliasBase >= 0) owns no BRR bytes:
+    // it starts at block aliasBlock of the store at aliasBase, and loops with it.
+    int embeddedEntry = -1;
+    int aliasBase = -1;
+    int aliasBlock = 0;
 };
 
 // One SoundFont span with the tuning and envelope of the zone that uses it.
@@ -238,6 +247,35 @@ double bpmAtTick(const SongIR& song, std::int64_t tick) {
         bpm = tempo.bpm > 0.0 ? tempo.bpm : bpm;
     }
     return bpm;
+}
+
+// S-DSP GAIN code for a tracker fade: exponential decrease (mode 01 under the
+// GAIN mode bit), at the counter rate whose period brings the decay in line
+// with the tracker's fade. fadeTicks is the time for the level to fall from
+// full to 1/256: a fade of releaseGain/256 per tick gives 256 / releaseGain
+// ticks, and a fitted envelope tail gives its own. An exponential decrease
+// (level -= level / 256 per period) reaches 1/256 in about 1419 periods.
+int trackerReleaseGainCode(double fadeTicks, double tickMilliseconds) {
+    constexpr double kSamplesPerMillisecond = 32.0;
+    constexpr double kPeriodsToQuiet = 1419.0;
+    constexpr int kExponentialDecrease = 0x80 | (1 << 5);
+    const double fadeSamples =
+        fadeTicks * tickMilliseconds * kSamplesPerMillisecond;
+    const double targetPeriod = std::max(1.0, fadeSamples / kPeriodsToQuiet);
+    int bestRate = 1;
+    double bestDistance = std::numeric_limits<double>::max();
+    for (int rate = 1; rate < 32; ++rate) {
+        const double distance = std::abs(
+            std::log(static_cast<double>(kSDspCounterPeriods[
+                static_cast<std::size_t>(rate)])) -
+            std::log(targetPeriod)
+        );
+        if (distance < bestDistance) {
+            bestDistance = distance;
+            bestRate = rate;
+        }
+    }
+    return kExponentialDecrease | bestRate;
 }
 
 double ticksToMilliseconds(
@@ -512,6 +550,100 @@ bool hasBundledSample(const AllocatedVoice& voice) {
            !isSoundFontSamplePath(voice.bundledSamplePath);
 }
 
+// Sets the pitch of an embedded sample. Whole semitones move the base key. The
+// rest is a signed correction of at most 50 cents, in 1/65536 semitone units
+// across the BRR tuning and subtuning bytes.
+void applyEmbeddedTuning(
+    SampleEntry& entry,
+    int rootKey,
+    int sampleRate,
+    double cents
+) {
+    const long semitones = std::lround(cents / 100.0);
+    const double remainder = cents - 100.0 * static_cast<double>(semitones);
+    const long units = std::lround(remainder / 100.0 * 65'536.0);
+    const long high = std::clamp<long>(
+        std::lround(static_cast<double>(units) / 256.0),
+        -128,
+        127
+    );
+    const long low = std::clamp<long>(units - high * 256, -128, 127);
+    entry.pcm.sampleRate = sampleRate;
+    entry.pcm.basePitch = rootKey - static_cast<int>(semitones);
+    entry.fineTuning256 = static_cast<int>(high);
+    entry.subtuning = static_cast<int>(low);
+    entry.brr.sampleRate = sampleRate;
+    entry.brr.basePitch = entry.pcm.basePitch;
+    entry.brr.tuning = static_cast<int>(high) & 0xFF;
+    entry.brr.subtuning = static_cast<int>(low) & 0xFF;
+}
+
+// The directory entry for one embedded sample path. It owns no BRR bytes: it
+// plays from its store's block with the path's tuning.
+// Tracker samples attack over about 6 ms (attack rate 14, ADSR on, decay and
+// sustain as before). An instant attack starts a sample at full level, so a
+// sample that does not begin at zero makes a click on every note.
+constexpr int kTrackerAttackAdsr1 = 0x8E;
+
+SampleEntry embeddedAliasEntry(
+    const EmbeddedPath& path,
+    const EmbeddedSample& sample,
+    const SampleIdentity& identity
+) {
+    SampleEntry entry;
+    entry.key = {identity.bakedChord, identity.sourceId};
+    entry.embeddedEntry = path.sample;
+    entry.aliasBlock = std::max(0, path.block);
+    entry.preEncoded = true;
+    entry.adsr1 = kTrackerAttackAdsr1;
+    entry.brr.adsr1 = kTrackerAttackAdsr1;
+    applyEmbeddedTuning(
+        entry,
+        sample.rootKey,
+        sample.sampleRate,
+        sample.fineCents + path.cents
+    );
+    return entry;
+}
+
+// Appends one encoded store per embedded sample that an alias uses, then
+// points each alias at its store. Stores come after the voice entries, so
+// those keep their indices.
+void attachEmbeddedStores(
+    std::vector<SampleEntry>& samples,
+    const std::vector<EmbeddedSample>& embedded
+) {
+    std::map<int, std::size_t> storeOf;
+    const std::size_t aliasCount = samples.size();
+    for (std::size_t index = 0; index < aliasCount; ++index) {
+        const int source = samples[index].embeddedEntry;
+        if (source < 0 || storeOf.contains(source)) {
+            continue;
+        }
+        const EmbeddedSample& sample =
+            embedded[static_cast<std::size_t>(source)];
+        SampleEntry store;
+        store.key = {true, -1 - source};
+        store.srcn = static_cast<int>(samples.size());
+        store.adsr1 = kTrackerAttackAdsr1;
+        store.pcm.samples = sample.pcm;
+        store.pcm.sampleRate = sample.sampleRate;
+        store.pcm.basePitch = sample.rootKey;
+        store.pcm.loop = sample.loop;
+        store.pcm.loopStartSample = static_cast<int>(sample.loopStart);
+        store.pcm.priority = 100;
+        storeOf[source] = samples.size();
+        samples.push_back(std::move(store));
+    }
+    for (std::size_t index = 0; index < aliasCount; ++index) {
+        SampleEntry& alias = samples[index];
+        if (alias.embeddedEntry >= 0) {
+            alias.aliasBase =
+                static_cast<int>(storeOf.at(alias.embeddedEntry));
+        }
+    }
+}
+
 // The valid SoundFont sample a voice is assigned. Empty for an automatic
 // voice, and for an assignment whose index the font does not have.
 std::optional<SoundFontSampleAssignment> soundFontAssignment(
@@ -551,10 +683,37 @@ SpcCompiler::SpcCompiler(
     : config_(std::move(config)),
       sampleBank_(std::move(sampleBank)) {}
 
+std::optional<std::size_t> trackerControllerAllocation(
+    const std::vector<AllocatedVoice>& allocations,
+    int track,
+    std::int64_t tick
+) {
+    std::optional<std::size_t> covering;
+    std::optional<std::size_t> latest;
+    for (std::size_t index = 0; index < allocations.size(); ++index) {
+        const AllocatedVoice& voice = allocations[index];
+        if (voice.trackIndex != track || voice.startTick > tick) {
+            continue;
+        }
+        if (!latest.has_value() ||
+            voice.startTick >= allocations[*latest].startTick) {
+            latest = index;
+        }
+        if (tick < voice.startTick + voice.durationTicks &&
+            (!covering.has_value() ||
+             voice.startTick >= allocations[*covering].startTick)) {
+            covering = index;
+        }
+    }
+    return covering.has_value() ? covering : latest;
+}
+
 SpcCompilationResult SpcCompiler::compile(
     const AllocatedScore& score,
     const SpcMetadata& metadata
 ) const {
+    const bool trackerSong =
+        score.song.source_format != ir::SourceFormat::Midi;
     if (score.allocations.empty()) {
         SpcCompilationResult empty;
         empty.blockers.push_back(
@@ -563,8 +722,23 @@ SpcCompilationResult SpcCompiler::compile(
         return empty;
     }
 
+    for (const AllocatedVoice& voice : score.allocations) {
+        const std::optional<EmbeddedPath> embedded =
+            parseEmbeddedPath(voice.bundledSamplePath);
+        if (embedded.has_value() &&
+            (embedded->sample < 0 ||
+             embedded->sample >=
+                 static_cast<int>(score.song.embedded_samples.size()))) {
+            SpcCompilationResult invalid;
+            invalid.blockers.push_back(
+                "Embedded sample is missing from the song: " +
+                voice.bundledSamplePath
+            );
+            return invalid;
+        }
+    }
+
     std::vector<SampleEntry> samples;
-    // Native SoundFont samples whose PCM is built after the allocation pass,
     // in parallel: the sample index, its native group, the stored rate and
     // the voice priority.
     struct PendingNativeBuild {
@@ -624,6 +798,21 @@ SpcCompilationResult SpcCompiler::compile(
     );
     std::vector<double> voiceLevelLeft(score.allocations.size(), 1.0);
     std::vector<double> voiceLevelRight(score.allocations.size(), 1.0);
+    if (trackerSong) {
+        // A tracker note starts at its channel's pan: left is pan, right is the
+        // rest, as the pan controller sets them.
+        for (std::size_t allocationIndex = 0;
+             allocationIndex < score.allocations.size();
+             ++allocationIndex) {
+            const int pan = std::clamp(
+                score.allocations[allocationIndex].pan,
+                0,
+                127
+            );
+            voiceLevelLeft[allocationIndex] = pan / 127.0;
+            voiceLevelRight[allocationIndex] = (127 - pan) / 127.0;
+        }
+    }
     std::vector<int> voiceReleaseGain(score.allocations.size(), 0);
     int noiseClock = 0;
     std::map<int, std::size_t> hardwareNoiseNotesByTrack;
@@ -642,6 +831,27 @@ SpcCompilationResult SpcCompiler::compile(
         if (program != nullptr && program->releaseGain >= 0) {
             voiceReleaseGain[allocationIndex] =
                 program->releaseGain;
+        }
+    }
+    // Tracker notes that fade at key-off: a GAIN decrease at a rate that
+    // empties the note in the tracker's fade time.
+    for (std::size_t allocationIndex = 0;
+         allocationIndex < score.allocations.size();
+         ++allocationIndex) {
+        const AllocatedVoice& voice = score.allocations[allocationIndex];
+        if (voice.releaseGain > 0 || voice.releaseTicks > 0.0) {
+            const std::int64_t offTick =
+                voice.startTick + voice.durationTicks;
+            const double tickMilliseconds =
+                ticksToMilliseconds(score.song, offTick + 1) -
+                ticksToMilliseconds(score.song, offTick);
+            const double fadeTicks = voice.releaseTicks > 0.0
+                ? voice.releaseTicks
+                : 256.0 / std::max(1, voice.releaseGain);
+            voiceReleaseGain[allocationIndex] = trackerReleaseGainCode(
+                fadeTicks,
+                tickMilliseconds
+            );
         }
     }
     if (soundFont && !config_.useUniversalPlaceholderBrr) {
@@ -1055,6 +1265,20 @@ SpcCompilationResult SpcCompiler::compile(
                 )
             ];
 
+        if (const std::optional<EmbeddedPath> embedded =
+                parseEmbeddedPath(identity.bundledSamplePath);
+            embedded.has_value()) {
+            SampleEntry entry = embeddedAliasEntry(
+                *embedded,
+                score.song.embedded_samples[
+                    static_cast<std::size_t>(embedded->sample)
+                ],
+                identity
+            );
+            entry.srcn = static_cast<int>(samples.size());
+            samples.push_back(std::move(entry));
+            continue;
+        }
         PcmSample pcm;
         if (config_.useUniversalPlaceholderBrr) {
             pcm = SampleBank::universalPlaceholder();
@@ -1341,6 +1565,8 @@ SpcCompilationResult SpcCompiler::compile(
         samples.push_back(std::move(entry));
     }
 
+    attachEmbeddedStores(samples, score.song.embedded_samples);
+
     // The largest jobs start first so the last workers do not idle on one
     // big sample.
     std::sort(
@@ -1606,16 +1832,27 @@ SpcCompilationResult SpcCompiler::compile(
             MixVoice mix;
             mix.noise = sample.hardwareNoise;
             if (!mix.noise) {
-                const std::vector<std::int16_t>& pcm =
-                    decoded[sampleIndex];
+                // An alias plays its store's audio, from its own block.
+                const std::size_t owner =
+                    sample.aliasBase >= 0
+                        ? static_cast<std::size_t>(sample.aliasBase)
+                        : sampleIndex;
+                const SampleEntry& ownerSample = samples[owner];
+                const std::vector<std::int16_t>& pcm = decoded[owner];
                 mix.pcm = &pcm;
+                mix.startFrame =
+                    sample.aliasBase >= 0
+                        ? static_cast<std::size_t>(sample.aliasBlock) * 16
+                        : 0;
                 const bool looped =
-                    !sample.brr.bytes.empty() &&
-                    (sample.brr.bytes[sample.brr.bytes.size() - 9] &
+                    !ownerSample.brr.bytes.empty() &&
+                    (ownerSample.brr.bytes[
+                         ownerSample.brr.bytes.size() - 9
+                     ] &
                      0x02) != 0;
                 mix.loop = looped && !pcm.empty();
                 mix.loopStart = static_cast<std::size_t>(
-                    sample.brr.loopStartBlock * 16
+                    ownerSample.brr.loopStartBlock * 16
                 );
                 mix.loopEnd = pcm.size();
                 const int pitch =
@@ -1742,6 +1979,18 @@ SpcCompilationResult SpcCompiler::compile(
         int sDspChannel = -1;
         const AllocatedVoice* nearest = nullptr;
         std::size_t nearestAllocation = 0;
+        if (trackerSong) {
+            // Tracker channels keep their own effects, so a controller drives
+            // the note that covers its tick, never the neighbouring note.
+            if (const auto found = trackerControllerAllocation(
+                    score.allocations,
+                    controller.track,
+                    controller.tick
+                )) {
+                nearest = &score.allocations[*found];
+                nearestAllocation = *found;
+            }
+        } else
         for (std::size_t allocationIndex = 0;
              allocationIndex <
                  score.allocations.size();
@@ -1793,6 +2042,14 @@ SpcCompilationResult SpcCompiler::compile(
             !controller.pitchBend
                 ? scaleVolume(controller.value)
                 : controller.value;
+        if (controller.controller == kTrackerStereoController &&
+            !controller.pitchBend) {
+            // Both S-DSP volume registers, from the note's volume and pan.
+            const int volume = std::clamp(controller.value / 256, 0, 127);
+            const int pan = std::clamp(controller.value % 256, 0, 127);
+            compact.velocityLeft = scaleVolume(volume * pan / 127.0);
+            compact.velocityRight = scaleVolume(volume * (127 - pan) / 127.0);
+        }
         compact.op =
             controller.pitchBend
                 ? CompactSequenceOp::PitchSlide
@@ -1856,6 +2113,18 @@ SpcCompilationResult SpcCompiler::compile(
         echo.evolRight = 0x30;
         echo.fir = {0x7F, 0, 0, 0, 0, 0, 0, 0};
     }
+    // Tracker songs keep the echo per sample: SetSample loads each voice's
+    // echo send from its sample, and a sample is echoed when one of its notes
+    // sends through the echo.
+    if (trackerSong) {
+        for (std::size_t allocationIndex = 0;
+             allocationIndex < score.allocations.size();
+             ++allocationIndex) {
+            if (score.allocations[allocationIndex].echoSend) {
+                samples[allocationSample[allocationIndex]].echoSend = true;
+            }
+        }
+    }
     for (const SampleEntry& sample : samples) {
         EncoderSample encoded;
         encoded.srcn = sample.srcn;
@@ -1863,7 +2132,9 @@ SpcCompilationResult SpcCompiler::compile(
         encoded.adsr2 = sample.brr.adsr2;
         encoded.gain = sample.brr.gain;
         encoded.echo =
-            sample.procedural ? sample.proceduralEcho : songEcho;
+            sample.procedural
+                ? sample.proceduralEcho
+                : (trackerSong ? sample.echoSend : songEcho);
         encoded.vibratoStep = sample.vibratoStep;
         encoded.pitchSource = sample.brr;
         encoded.pitchSource.bytes.clear();
@@ -1886,7 +2157,16 @@ SpcCompilationResult SpcCompiler::compile(
     driverParameters.echo = echo;
     driverParameters.noiseClock =
         static_cast<std::uint8_t>(noiseClock);
-    driverParameters.echoDefault = songEcho ? 0xFF : 0;
+    driverParameters.echoDefault =
+        trackerSong ? 0 : (songEcho ? 0xFF : 0);
+    if (trackerSong && score.song.loop_start_tick >= 0 &&
+        score.song.loop_start_tick < score.song.duration_ticks) {
+        driverParameters.loop.enabled = true;
+        driverParameters.loop.startMilliseconds =
+            ticksToMilliseconds(score.song, score.song.loop_start_tick);
+        driverParameters.loop.durationMilliseconds =
+            ticksToMilliseconds(score.song, score.song.duration_ticks);
+    }
     // Procedural samples with vibrato or a per-voice echo send need the
     // extended table and its driver code. Other songs keep the plain driver.
     const bool anyVibrato = std::any_of(
@@ -1943,13 +2223,26 @@ SpcCompilationResult SpcCompiler::compile(
         fixedBytes + chosen.image.bytes.size();
     if (config_.enableSequenceCompression &&
         losslessTotal > AramBudget::capacity) {
-        OptimizerConfig lossyConfig = config_;
-        lossyConfig.forceLossySequenceCompression = true;
-        SequenceAttempt lossy = encodeWith(lossyConfig);
-        if (fixedBytes + lossy.image.bytes.size() <
-            losslessTotal) {
-            chosen = std::move(lossy);
-            lossyApplied = true;
+        // Tracker songs retry with wider controller deadbands (1x, 2x, 4x)
+        // while the image still overflows. MIDI gets a single lossy pass. The
+        // smallest attempt wins.
+        const int passes = trackerSong ? 3 : 1;
+        int scale = 1;
+        for (int pass = 0; pass < passes; ++pass) {
+            OptimizerConfig lossyConfig = config_;
+            lossyConfig.forceLossySequenceCompression = true;
+            lossyConfig.trackerThinningScale = scale;
+            SequenceAttempt lossy = encodeWith(lossyConfig);
+            if (fixedBytes + lossy.image.bytes.size() <
+                fixedBytes + chosen.image.bytes.size()) {
+                chosen = std::move(lossy);
+                lossyApplied = true;
+            }
+            if (fixedBytes + chosen.image.bytes.size() <=
+                AramBudget::capacity) {
+                break;
+            }
+            scale *= 2;
         }
     }
     const SequenceCompactionResult& compaction =
@@ -2010,6 +2303,7 @@ SpcCompilationResult SpcCompiler::compile(
         }
     }
     if (lossyApplied) {
+        result.sequenceThinned = true;
         result.warnings.push_back(
             "Lossless sequence did not fit ARAM; applied "
             "quantization and controller thinning"
@@ -2283,6 +2577,10 @@ SpcCompilationResult SpcCompiler::compile(
             (driverAddress + driver.size() + 15) & ~15U
         );
     for (SampleEntry& sample : samples) {
+        if (sample.aliasBase >= 0) {
+            // An alias sits inside its store's BRR: no bytes of its own.
+            continue;
+        }
         if (sample.brrShare >= 0) {
             // Same BRR as an earlier procedural sample: same address.
             sample.address =
@@ -2302,6 +2600,21 @@ SpcCompilationResult SpcCompiler::compile(
             static_cast<std::uint16_t>(nextSampleAddress);
         nextSampleAddress +=
             static_cast<std::uint32_t>(bytes);
+    }
+
+    for (SampleEntry& sample : samples) {
+        if (sample.aliasBase < 0) {
+            continue;
+        }
+        const SampleEntry& store =
+            samples[static_cast<std::size_t>(sample.aliasBase)];
+        sample.address = static_cast<std::uint16_t>(
+            store.address + sample.aliasBlock * 9
+        );
+        sample.brr.loopStartBlock = store.brr.loopStartBlock;
+        sample.brr.adsr1 = store.brr.adsr1;
+        sample.brr.adsr2 = store.brr.adsr2;
+        sample.brr.gain = store.brr.gain;
     }
 
     if (deferred) {
@@ -2355,11 +2668,15 @@ SpcCompilationResult SpcCompiler::compile(
         const std::size_t entryOffset =
             directoryAddress +
             static_cast<std::size_t>(sample.srcn) * 4;
+        const SampleEntry& loopOwner =
+            sample.aliasBase >= 0
+                ? samples[static_cast<std::size_t>(sample.aliasBase)]
+                : sample;
         const std::uint16_t loop =
             static_cast<std::uint16_t>(
-                sample.address +
+                loopOwner.address +
                 static_cast<std::uint16_t>(
-                    sample.brr.loopStartBlock * 9
+                    loopOwner.brr.loopStartBlock * 9
                 )
             );
         ram[entryOffset] =

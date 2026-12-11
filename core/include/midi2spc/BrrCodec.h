@@ -70,6 +70,12 @@ public:
     [[nodiscard]] static std::vector<std::int16_t> gaussianPreEmphasis(
         const std::vector<std::int16_t>& samples
     );
+    // The largest magnitude gaussianPreEmphasis computes before it clamps to
+    // 16 bits. Above 32767, the encoder clips, so tracker samples scale down
+    // first.
+    [[nodiscard]] static double gaussianPreEmphasisPeak(
+        const std::vector<std::int16_t>& samples
+    );
 
     [[nodiscard]] static BrrSample encode(
         const PcmSample& sample,

@@ -42,7 +42,8 @@ cmake --build build --parallel --config Release
 
 On macOS, the Xcode generator builds `core`, `cli`, `tests`, and the
 `Midi2SpcApp.app` bundle. Without the Xcode generator, CMake builds the existing
-command-line and test targets only.
+command-line and test targets only. The first configure fetches and builds
+libxmp 4.7.4 (`cmake/Libxmp.cmake`), so it needs network access.
 
 The application embeds blargg's `snes_spc` 0.9.0 emulator for preview playback
 through `AVAudioEngine`.
@@ -496,6 +497,43 @@ the song uses, how far the S-DSP playback of its voices is from the ratio the
 SF2 zone asks for (mean and max absolute cents, melodic and drum voices), then
 a summary. `--drum-octave <midi key|all>:<octaves>` applies a drum octave
 offset (repeatable) to `--spc-report` and `--audit-pitch`.
+
+## Tracker modules
+
+`midi2spc` also converts `.mod`, `.s3m`, `.xm`, and `.it` modules. libxmp only
+loads the module structures. The tracker unroller then plays patterns, effects,
+and volume envelopes into the same IR that MIDI uses, and the sample conditioner
+and ARAM fitter produce the SPC.
+
+- Samples are BRR-encoded at up to 32 kHz. When the module does not fit 64 KB,
+  the largest samples are downsampled first. No sample goes below 8 kHz.
+- Bars are cut at tracker pattern starts and every 16 rows, so repeated sections
+  fold into subroutines regardless of the module's speed setting.
+- When a sample has no main loop, its IT sustain loop becomes the playback loop.
+- Modules always compile. The output defaults to the input path with a `.spc`
+  extension.
+
+```sh
+./build/cli/midi2spc song.it
+./build/cli/midi2spc -o out/song.spc --detect-echo-channels song.xm
+./build/cli/midi2spc --dump-tracker song.s3m
+./build/cli/midi2spc --dump-tracker-samples song.it
+./build/cli/midi2spc --dump-tracker-ir song.mod
+```
+
+- `-o` sets the output path.
+- `--detect-echo-channels` merges echo channels into one hardware echo. The
+  merged build is kept only if it fits where the plain build does not, or uses
+  no more ARAM. Otherwise the merge is reverted and the CLI prints a warning.
+- `--dump-tracker` prints the module as libxmp loaded it. `--dump-tracker-samples`
+  prints how each sample is conditioned for BRR, including the `9xx` offset
+  aliases. `--dump-tracker-ir` prints the unrolled playback: duration, loop point,
+  voice channels, note counts, and effects the unroller does not model. The dump
+  modes do not write an SPC.
+
+In the macOS app, choose **File → Load MIDI / Module…** (⌘O) or drop a file on
+the window. The open panel accepts `.mid`, `.midi`, `.mod`, `.s3m`, `.xm`, and
+`.it`.
 
 ## Test
 

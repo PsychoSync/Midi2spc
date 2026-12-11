@@ -32,6 +32,15 @@ struct AllocatedVoice {
     int gmBank = 0;
     // Which SoundFont layer of the note this voice plays (0 for one layer).
     int layerIndex = 0;
+    // Tracker notes: pan at the start (0..127, 64 centred) and the echo send.
+    int pan = 64;
+    // Tracker notes (0 / false for MIDI): fade rate at key-off, NNA tail
+    // status, one-shot sample status and the echo send.
+    int releaseGain = 0;
+    double releaseTicks = 0.0;
+    bool isNnaTail = false;
+    bool isOneShot = false;
+    bool echoSend = false;
 };
 
 struct VoiceStealEvent {

@@ -903,6 +903,25 @@ PcmSample WavCodec::readMono(const std::filesystem::path& path) {
     return sample;
 }
 
+namespace {
+
+// The pre-emphasis of one frame before it is clamped to 16 bits. It is a
+// linear filter: a frame 35% of its deviation from the local Gaussian average
+// is added back, so a peak can reach 1.35 times its input.
+double emphasizedFrame(const std::vector<std::int16_t>& samples, std::size_t index) {
+    const double previous = static_cast<double>(
+        samples[index == 0 ? 0 : index - 1]
+    );
+    const double current = static_cast<double>(samples[index]);
+    const double next = static_cast<double>(
+        samples[index + 1 < samples.size() ? index + 1 : index]
+    );
+    const double gaussian = (previous + current + current + next) / 4.0;
+    return current + (current - gaussian) * 0.35;
+}
+
+} // namespace
+
 std::vector<std::int16_t> BrrEncoder::gaussianPreEmphasis(
     const std::vector<std::int16_t>& samples
 ) {
@@ -910,30 +929,24 @@ std::vector<std::int16_t> BrrEncoder::gaussianPreEmphasis(
     for (std::size_t index = 0;
          index < samples.size();
          ++index) {
-        const double previous =
-            static_cast<double>(
-                samples[index == 0 ? 0 : index - 1]
-            );
-        const double current =
-            static_cast<double>(samples[index]);
-        const double next =
-            static_cast<double>(
-                samples[index + 1 < samples.size()
-                            ? index + 1
-                            : index]
-            );
-        const double gaussian =
-            (previous + current + current + next) / 4.0;
-        const double emphasized =
-            current + (current - gaussian) * 0.35;
         filtered[index] =
             static_cast<std::int16_t>(std::clamp(
-                std::lround(emphasized),
+                std::lround(emphasizedFrame(samples, index)),
                 static_cast<long>(std::numeric_limits<std::int16_t>::min()),
                 static_cast<long>(std::numeric_limits<std::int16_t>::max())
             ));
     }
     return filtered;
+}
+
+double BrrEncoder::gaussianPreEmphasisPeak(
+    const std::vector<std::int16_t>& samples
+) {
+    double peak = 0.0;
+    for (std::size_t index = 0; index < samples.size(); ++index) {
+        peak = std::max(peak, std::abs(emphasizedFrame(samples, index)));
+    }
+    return peak;
 }
 
 namespace {

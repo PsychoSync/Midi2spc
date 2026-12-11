@@ -2,3 +2,8 @@
 /build-asan/
 /cmake-build-*/
 .DS_Store
+*.spc
+*.it
+*.xm
+*.mod
+*.s3m

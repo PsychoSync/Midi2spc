@@ -1,6 +1,8 @@
 #pragma once
 
+#include "midi2spc/EmbeddedSample.h"
 #include "midi2spc/SmartTrimLevel.h"
+#include "midi2spc/SourceFormat.h"
 
 #include <atomic>
 #include <cstddef>
@@ -46,6 +48,25 @@ struct Note {
     std::string bundled_sample_path;
     int source_midi_channel = -1;
     int gm_bank = 0;
+    // Tracker notes only; MIDI leaves these at their defaults.
+    // NNA fade or fading key-off decrement per tick in 1/256 of full volume
+    // (IT fadeout / 4). 0 = ordinary key-off.
+    std::uint8_t release_gain = 0;
+    // Tracker notes whose volume envelope keeps decaying after key-off: the
+    // ticks for the release to fall from full to 1/256, fitted to that decay.
+    // 0 = use release_gain.
+    double release_ticks = 0.0;
+    bool is_nna_tail = false;
+    bool is_one_shot = false;
+    // Tracker only: the note's pattern channel sends its sample to the S-DSP
+    // echo (see TrackerEchoDetector).
+    bool echo_send = false;
+    // Tracker only: the pattern channel that started the note (-1 for MIDI
+    // and unknown). Voice choice uses it to keep a channel on the same voice.
+    int pattern_channel = -1;
+    // Tracker notes: pan at the note's start, 0..127 with 64 centred. It sets
+    // the note's start levels. Later changes arrive as stereo-level controllers.
+    int pan = 64;
 };
 
 struct SustainSpan {
@@ -54,6 +75,11 @@ struct SustainSpan {
     std::int64_t start_tick = 0;
     std::int64_t end_tick = 0;
 };
+
+// Tracker songs: one controller that sets both S-DSP volume registers from a
+// note's volume and pan. value = volume * 256 + pan (each 0..127). Volume and
+// pan changes both use it, so neither overwrites the other.
+inline constexpr int kTrackerStereoController = 100;
 
 struct ControllerEvent {
     int track = 0;
@@ -104,6 +130,28 @@ struct Track {
     std::vector<TrackEffect> effects;
 };
 
+// One voice that a tracker echo channel was folded into: its source channel
+// plays the echo through the S-DSP echo unit, and the copy is removed.
+struct EchoLinkHint {
+    int sourceChannel = 0;
+    int echoChannel = 0;
+    int lagRows = 0;
+    double delayMilliseconds = 0.0;
+    double levelRatio = 0.0;
+    std::size_t matchedNotes = 0;
+    double matchFraction = 0.0;
+};
+
+// Tracker echo detection result carried on the SongIR. edl/efb/evol program
+// the S-DSP echo when active.
+struct TrackerEchoHint {
+    bool active = false;
+    int edl = 0;
+    int efb = 0;
+    int evol = 0;
+    std::vector<EchoLinkHint> links;
+};
+
 struct SongIR {
     std::string source_path;
     int ticks_per_quarter_note = 0;
@@ -113,6 +161,17 @@ struct SongIR {
     std::vector<Track> tracks;
     std::vector<SustainSpan> sustain_spans;
     std::vector<ControllerEvent> controller_events;
+    // Tracker songs only: their samples are referenced as embedded:<index>
+    // paths and bypass the GM, drum and SoundFont sample logic.
+    ir::SourceFormat source_format = ir::SourceFormat::Midi;
+    std::vector<EmbeddedSample> embedded_samples;
+    // Tracker songs only: the tick the song's detected loop starts at, or -1
+    // when the song does not loop. The song repeats from here to duration_ticks.
+    std::int64_t loop_start_tick = -1;
+    // Tracker songs: where compaction may start a bar (pattern starts and
+    // 16-row points, in ticks). Empty for MIDI, which keeps fixed bars.
+    std::vector<std::int64_t> bar_boundaries;
+    TrackerEchoHint echo_hint;
 };
 
 enum class VoicePriorityMode {
@@ -203,6 +262,10 @@ struct OptimizerConfig {
     // Set by the SPC compiler when a lossless sequence does not fit ARAM.
     // Enables quantization and controller thinning even in dynamic mode.
     bool forceLossySequenceCompression = false;
+    // Tracker songs: multiplies the controller deadbands when the sequence is
+    // thinned. The SPC compiler raises it in retry passes while the image
+    // still overflows.
+    int trackerThinningScale = 1;
     bool autoAssignBundledSamples = false;
     // Procedural synth fallback: when the BRR pool does not fit ARAM, the
     // whole conversion runs again with SoundFont melodic notes of the GM
@@ -256,6 +319,9 @@ struct OptimizerConfig {
     double drumBakeDbStep = 2.5;
     int drumBakeSampleRate = 16'000;
     std::map<int, std::set<int>> disabledTrackEffects;
+    // Tracker songs: fold a delayed, quieter copy of one channel into the
+    // channel it copies, and send that channel through the S-DSP echo.
+    bool detectEchoChannels = false;
     std::int64_t isolatedPartStartTick = -1;
     std::int64_t isolatedPartEndTick = -1;
 };

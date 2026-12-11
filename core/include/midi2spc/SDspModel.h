@@ -44,6 +44,8 @@ struct MixVoice {
     bool noise = false;
     // Decoded BRR of the voice's sample; owned by the caller.
     const std::vector<std::int16_t>* pcm = nullptr;
+    // First frame played. Nonzero for a sample started partway in (9xx).
+    std::size_t startFrame = 0;
     bool loop = false;
     std::size_t loopStart = 0;      // frames in pcm
     std::size_t loopEnd = 0;        // exclusive

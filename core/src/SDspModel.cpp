@@ -311,7 +311,7 @@ void renderVoice(
         voice.pcm != nullptr ? *voice.pcm : emptyPcm;
     const auto loopLength =
         static_cast<double>(voice.loopEnd - voice.loopStart);
-    double position = 0.0;
+    double position = static_cast<double>(voice.startFrame);
     bool released = false;
     const auto pcmSize = static_cast<double>(pcm.size());
 

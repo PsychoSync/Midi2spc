@@ -32,6 +32,9 @@ constexpr std::uint8_t NoteOnMono = 10;  // base, pitchLo, pitchHi, volume
 // (8 bytes per sample), sets the channel's echo send and vibrato, and clears
 // the channel's noise bit.
 constexpr std::uint8_t SetSample = 11;
+// lo, hi: continue the sequence at an ARAM address. Used to loop a song back
+// to its loop start.
+constexpr std::uint8_t Jump = 12;
 }
 
 // Per-sample data the encoder needs to set up a voice and compute pitch.
@@ -65,6 +68,15 @@ struct SpcDriverParameters {
     bool extendedSamples = false;
     bool perVoiceEcho = false;
     bool vibrato = false;
+    // A song that repeats: after durationMilliseconds the sequence jumps back
+    // to the first event at or after startMilliseconds, so the window from
+    // there repeats in step.
+    struct SequenceLoop {
+        bool enabled = false;
+        double startMilliseconds = 0.0;
+        double durationMilliseconds = 0.0;
+    };
+    SequenceLoop loop;
 };
 
 struct SpcDriverImage {

@@ -1,4 +1,6 @@
+#include "midi2spc/IrLowering.h"
 #include "midi2spc/SongIR.h"
+#include "midi2spc/SongLoader.h"
 #include "midi2spc/Compiler.h"
 #include "midi2spc/DrumBaker.h"
 #include "midi2spc/DrumDetector.h"
@@ -6,6 +8,10 @@
 #include "midi2spc/BrrCodec.h"
 #include "midi2spc/SoundFontBank.h"
 #include "midi2spc/SoundFontCache.h"
+#include "midi2spc/TrackerCompile.h"
+#include "midi2spc/TrackerLoader.h"
+#include "midi2spc/TrackerSamplePipeline.h"
+#include "midi2spc/TrackerUnroller.h"
 
 #include "spc.h"
 
@@ -186,6 +192,419 @@ void assignDrumSamplesForBaking(
     );
 }
 
+std::string trackerNoteLabel(std::uint8_t note);
+
+// Prints how a tracker module's samples are conditioned for the BRR encoder:
+// the entries after dedupe, each sample's entry and tuning, and the 9xx
+// offset aliases.
+int runDumpTrackerSamples(const std::string& path) {
+    try {
+        const midi2spc::tracker::TrackerModule module =
+            midi2spc::tracker::loadTrackerModule(path);
+        const midi2spc::tracker::TrackerSamplePlan plan =
+            midi2spc::tracker::buildTrackerSamplePlan(module);
+        const midi2spc::tracker::SamplePlanStats& stats = plan.stats;
+
+        std::cout << "Used samples: " << stats.usedSamples
+                  << ", entries after dedupe: " << stats.uniqueSamples << '\n'
+                  << "Raw PCM: " << stats.rawBytes << " bytes, BRR estimate: "
+                  << stats.brrBytes << " bytes\n"
+                  << "Ping-pong loops unrolled: " << stats.pingPongUnrolled
+                  << ", downsampled entries: " << stats.downsampled << '\n'
+                  << "9xx aliases: " << stats.offsetAliases
+                  << ", offsets past the sample: " << stats.offsetsPastEnd
+                  << "\n\nEntries:\n";
+        for (std::size_t index = 0; index < plan.entries.size(); ++index) {
+            const midi2spc::EmbeddedSample& entry = plan.entries[index];
+            std::cout << "  " << index << ": " << entry.pcm.size()
+                      << " frames at " << entry.sampleRate << " Hz";
+            if (entry.loop) {
+                const std::uint32_t length = entry.loopEnd - entry.loopStart;
+                std::cout << ", loop " << entry.loopStart << "-"
+                          << entry.loopEnd << " (" << length << " frames, "
+                          << ((entry.loopStart % 16 == 0 && length % 16 == 0)
+                                  ? "block aligned"
+                                  : "NOT ALIGNED")
+                          << "), stretch " << std::fixed
+                          << std::setprecision(3) << entry.fineCents
+                          << " cents" << std::defaultfloat;
+            } else {
+                std::cout << ", one-shot";
+            }
+            std::cout << '\n';
+        }
+
+        std::cout << "\nSamples:\n";
+        for (std::size_t index = 0; index < plan.slots.size(); ++index) {
+            const midi2spc::tracker::SampleSlot& slot = plan.slots[index];
+            if (slot.entry < 0) {
+                continue;
+            }
+            std::cout << "  " << index + 1 << " \""
+                      << module.song.samples[index].name << "\": entry "
+                      << slot.entry << ", tuning " << std::fixed
+                      << std::setprecision(3) << slot.cents << " cents, pad "
+                      << slot.leadingPadFrames << " frames, highest note "
+                      << trackerNoteLabel(static_cast<std::uint8_t>(
+                             slot.playedKeyMax + 1))
+                      << std::defaultfloat << '\n';
+        }
+
+        if (!plan.offsetAliases.empty()) {
+            std::cout << "\n9xx aliases:\n";
+            for (const auto& [key, alias] : plan.offsetAliases) {
+                std::cout << "  sample " << key.first + 1 << ", offset "
+                          << std::hex << std::uppercase << key.second
+                          << std::dec << " -> " << alias.path << '\n';
+            }
+        }
+    } catch (const std::exception& error) {
+        std::cerr << "Tracker error: " << error.what() << '\n';
+        return 1;
+    }
+    return 0;
+}
+
+std::string unsupportedEffectLabel(int key) {
+    std::ostringstream label;
+    label << std::hex << std::uppercase;
+    if (key >= 0x100) {
+        label << "E" << (key & 0xFF) << "x";
+    } else {
+        label << "0x" << key;
+    }
+    return label.str();
+}
+
+// Prints the unrolled playback of a tracker module: duration and loop point,
+// voice channels, note and controller counts, the lowered note count and the
+// effects the unroller does not model.
+int runDumpTrackerIr(const std::string& path) {
+    try {
+        const midi2spc::tracker::TrackerModule module =
+            midi2spc::tracker::loadTrackerModule(path);
+        const midi2spc::tracker::UnrolledTracker unrolled =
+            midi2spc::tracker::unrollTracker(module);
+        const midi2spc::tracker::TrackerSamplePlan plan =
+            midi2spc::tracker::buildTrackerSamplePlan(module, unrolled.usage);
+        const midi2spc::SongIR lowered =
+            midi2spc::ir::toSongIR(unrolled.song, plan);
+        const midi2spc::ir::Song& song = unrolled.song;
+        const midi2spc::tracker::UnrollStats& stats = unrolled.stats;
+
+        // Seconds per tempo segment: one tracker tick lasts 2.5 / BPM seconds.
+        double seconds = 0.0;
+        std::int64_t previous = 0;
+        double bpm = song.tempo.empty() ? 125.0 : song.tempo.front().bpm;
+        for (const midi2spc::TempoEvent& change : song.tempo) {
+            if (change.tick > previous) {
+                seconds += static_cast<double>(change.tick - previous) *
+                           2.5 / bpm;
+                previous = change.tick;
+            }
+            bpm = change.bpm;
+        }
+        seconds += static_cast<double>(song.durationTicks - previous) *
+                   2.5 / bpm;
+
+        std::map<midi2spc::ir::EventKind, std::size_t> kinds;
+        for (const midi2spc::ir::Event& event : song.events) {
+            ++kinds[event.kind];
+        }
+        const auto count = [&](midi2spc::ir::EventKind kind) {
+            const auto found = kinds.find(kind);
+            return found == kinds.end() ? std::size_t{0} : found->second;
+        };
+        std::size_t tailChannels = 0;
+        for (const midi2spc::ir::Channel& channel : song.channels) {
+            tailChannels += channel.nnaTail ? 1 : 0;
+        }
+        std::size_t loweredNotes = 0;
+        for (const midi2spc::Track& track : lowered.tracks) {
+            loweredNotes += track.notes.size();
+        }
+
+        std::cout << "Format: " << module.formatName << ", "
+                  << module.channelCount << " channels, speed "
+                  << module.initialSpeed << ", start tempo "
+                  << (song.tempo.empty() ? 125.0 : song.tempo.front().bpm)
+                  << " BPM\n"
+                  << "Rows played: " << stats.rowsPlayed << ", duration: "
+                  << song.durationTicks << " ticks ("
+                  << std::fixed << std::setprecision(3) << seconds
+                  << " s)" << std::defaultfloat << '\n';
+        if (stats.loopDetected) {
+            std::cout << "Loop: repeats from tick " << song.loopStartTick
+                      << '\n';
+        } else if (stats.hitTickLimit) {
+            std::cout << "Loop: none (stopped at the tick limit)\n";
+        } else {
+            std::cout << "Loop: none (ends at an end marker)\n";
+        }
+        std::cout << "Voice channels: " << song.channels.size() << " ("
+                  << tailChannels << " carrying NNA tails)\n"
+                  << "Note starts: " << stats.noteStarts << ", NNA tails: "
+                  << stats.noteTails << ", lowered notes: " << loweredNotes
+                  << '\n'
+                  << "Events: " << song.events.size() << " (volume "
+                  << count(midi2spc::ir::EventKind::Volume) << ", pan "
+                  << count(midi2spc::ir::EventKind::Pan) << ", pitch "
+                  << count(midi2spc::ir::EventKind::Pitch) << ", note ends "
+                  << count(midi2spc::ir::EventKind::NoteOff) +
+                         count(midi2spc::ir::EventKind::NoteCut) +
+                         count(midi2spc::ir::EventKind::NoteFade)
+                  << ")\n"
+                  << "Tempo changes: " << song.tempo.size() << '\n'
+                  << std::fixed << std::setprecision(2)
+                  << "Largest pitch offset: "
+                  << stats.maxPitchCents / 100.0 << " semitones"
+                  << std::defaultfloat << '\n';
+        if (stats.unsupportedEffects.empty()) {
+            std::cout << "Unsupported effects: none\n";
+        } else {
+            std::cout << "Unsupported effects (rows):";
+            for (const auto& [key, rows] : stats.unsupportedEffects) {
+                std::cout << ' ' << unsupportedEffectLabel(key) << " x"
+                          << rows;
+            }
+            std::cout << '\n';
+        }
+    } catch (const std::exception& error) {
+        std::cerr << "Tracker error: " << error.what() << '\n';
+        return 1;
+    }
+    return 0;
+}
+
+
+double kibibytes(std::size_t bytes) {
+    return static_cast<double>(bytes) / 1024.0;
+}
+
+// The conversion report for a tracker song: voices, ARAM, samples and the
+// approximations the conversion made. Printed on success and on overflow.
+void printConversionReport(
+    const midi2spc::TrackerCompileResult& converted,
+    const std::string& inputPath
+) {
+    const midi2spc::TrackerConversionReport& report = converted.report;
+    const midi2spc::AramBudget& budget = report.budget;
+    const std::size_t used = budget.used();
+    const std::size_t capacity = midi2spc::AramBudget::capacity;
+
+    std::cout << "Conversion report: " << inputPath << '\n'
+              << std::fixed << std::setprecision(1);
+    std::cout << "Voices\n"
+              << "  Pattern channels: " << report.patternChannels
+              << ", virtual channel slots: " << report.virtualChannels;
+    if (report.virtualChannels > report.patternChannels) {
+        std::cout << " (" << report.virtualChannels - report.patternChannels
+                  << " for NNA tails)";
+    }
+    std::cout << '\n'
+              << "  Peak simultaneous notes: " << report.peakSimultaneousNotes
+              << " of " << report.physicalVoices << " S-DSP voices\n"
+              << "  Voice steals: " << report.voiceSteals
+              << " (sounding notes cut: " << report.soundingNotesCut << ")\n"
+              << "  Notes placed on a voice: " << report.notesAllocated << " of "
+              << report.notesInput << " (dropped: " << report.notesDropped
+              << ")\n"
+              << "  Echo channels consolidated: "
+              << report.echoChannelsConsolidated << '\n';
+
+    std::cout << "ARAM (bytes)\n"
+              << "  Driver code:      " << budget.driver_code << '\n'
+              << "  Sequence:         " << budget.sequence_bytecode
+              << " (raw " << report.rawSequenceBytes << ", "
+              << report.sequenceSubroutines << " subroutines, "
+              << (report.sequenceThinned ? "thinned" : "lossless") << ")\n"
+              << "  Sample directory: " << budget.sample_directory << '\n'
+              << "  BRR pool:         " << budget.brr_sample_pool
+              << " (raw PCM " << report.rawPcmBytes << ", full-rate BRR "
+              << report.brrBytesAtFullRate << ")\n"
+              << "  Echo buffer:      " << budget.echo_buffer << '\n';
+    if (used <= capacity) {
+        std::cout << "  Total used:       " << used << " of " << capacity
+                  << " (free " << capacity - used << ")\n";
+    } else {
+        std::cout << "  Total used:       " << used << " of " << capacity
+                  << " (over by " << budget.overflow() << ")\n";
+    }
+
+    std::cout << "Samples\n"
+              << "  Entries: " << report.sampleEntries << " ("
+              << report.downsampledEntries << " below source rate)\n"
+              << "  Lowest stored rate cap: " << report.sampleRateCap << " Hz"
+              << (report.sampleRateReduced ? " (largest samples lowered to fit ARAM)" : "")
+              << '\n'
+              << "  Fit attempts: " << report.fitAttempts << '\n';
+    if (report.headroomScaledEntries > 0) {
+        std::cout << "  Scaled for BRR headroom: " << report.headroomScaledEntries
+                  << " entr" << (report.headroomScaledEntries == 1 ? "y" : "ies")
+                  << " (full-scale peaks)\n";
+    }
+
+    const midi2spc::SongIR& song = converted.song;
+    std::cout << "Song\n"
+              << "  Duration: " << song.duration_ticks << " ticks\n"
+              << "  Loop: "
+              << (song.loop_start_tick >= 0
+                      ? "from tick " + std::to_string(song.loop_start_tick)
+                      : std::string("none (ends at an end marker)"))
+              << '\n';
+    if (song.echo_hint.active) {
+        std::cout << "  Echo: " << song.echo_hint.edl << " EDL steps, "
+                  << song.echo_hint.links.size() << " channel(s):\n";
+        for (const midi2spc::EchoLinkHint& link : song.echo_hint.links) {
+            std::cout << "    channel " << link.echoChannel + 1 << " -> "
+                      << link.sourceChannel + 1 << ", " << link.lagRows
+                      << " rows, " << std::setprecision(0)
+                      << link.matchFraction * 100.0 << "% of notes matched, level "
+                      << link.levelRatio * 100.0 << "%" << std::setprecision(1)
+                      << '\n';
+        }
+    }
+
+    std::vector<std::string> warnings;
+    if (report.sequenceThinned) {
+        warnings.push_back(
+            "Lossless sequence did not fit: controllers thinned within "
+            "audible deadbands (volume 3/127, pan 4/127, pitch about 4 cents, "
+            "widened in retry passes)");
+    }
+    if (report.sampleRateReduced) {
+        warnings.push_back(
+            "Sample rates lowered by size (largest first), lowest cap " +
+            std::to_string(report.sampleRateCap) +
+            " Hz: BRR " + std::to_string(report.brrBytesAtFullRate) +
+            " -> " + std::to_string(report.brrBytes) + " bytes");
+    }
+    if (report.echoChannelsReverted > 0) {
+        warnings.push_back(
+            "Echo consolidation of " +
+            std::to_string(report.echoChannelsReverted) +
+            " channel(s) reverted: the echo build (S-DSP echo buffer) was "
+            "larger than the plain build, or overflowed where it fits");
+    }
+    if (report.pitchCeilingEntries > 0) {
+        warnings.push_back(
+            std::to_string(report.pitchCeilingEntries) +
+            " sample(s) pass the S-DSP pitch ceiling even at the lowest rate "
+            "and play sharp");
+    }
+    if (report.maxPitchCents > 0.0) {
+        warnings.push_back(
+            "Largest pitch offset from the sounding key: " +
+            std::to_string(report.maxPitchCents / 100.0) + " semitones");
+    }
+    if (report.hitTickLimit) {
+        warnings.push_back("Unrolling stopped at the tick limit; the song is cut short");
+    }
+    for (const std::string& effect : report.unsupportedEffects) {
+        warnings.push_back("Not modelled: " + effect);
+    }
+    for (const std::string& warning : converted.compilation.spc.warnings) {
+        // The sequence line above already covers the thinning warning.
+        if (warning.rfind("Lossless sequence did not fit", 0) == 0) {
+            continue;
+        }
+        warnings.push_back(warning);
+    }
+    std::cout << "Warnings\n";
+    if (warnings.empty()) {
+        std::cout << "  none\n";
+    }
+    for (const std::string& warning : warnings) {
+        std::cout << "  - " << warning << '\n';
+    }
+}
+
+// Tracker songs use the tracker conversion: the fitted sample rate, the
+// report, and no bundled SoundFont pack.
+int runCompileTracker(
+    const std::string& inputPath,
+    const std::string& outputPath,
+    const midi2spc::OptimizerConfig& config
+) {
+    const midi2spc::TrackerCompileResult converted =
+        midi2spc::compileTrackerFile(inputPath, config);
+    const midi2spc::CompilationResult& result = converted.compilation;
+    printConversionReport(converted, inputPath);
+    if (!result.canExportSpc) {
+        std::cerr << "Not exportable to SPC: " << inputPath << '\n';
+        for (const std::string& blocker : result.blockerReasons) {
+            std::cerr << "  " << blocker << '\n';
+        }
+        return 1;
+    }
+
+    std::ofstream out(outputPath, std::ios::binary);
+    if (!out) {
+        std::cerr << "Cannot write " << outputPath << '\n';
+        return 1;
+    }
+    out.write(
+        reinterpret_cast<const char*>(result.spc.data.data()),
+        static_cast<std::streamsize>(result.spc.data.size())
+    );
+    out.close();
+    std::cout << "Wrote " << outputPath << '\n';
+    return 0;
+}
+
+// Compiles one song (MIDI or tracker module) to an SPC file and reports the
+// ARAM use, voice steals, echo and loop settings.
+int runCompileToSpc(
+    const std::string& inputPath,
+    const std::string& outputPath,
+    midi2spc::OptimizerConfig config
+) {
+    try {
+        applyCliOverrides(config);
+        if (midi2spc::isTrackerSongPath(inputPath)) {
+            return runCompileTracker(inputPath, outputPath, config);
+        }
+        const midi2spc::SongIR song =
+            midi2spc::loadSongAsSongIR(inputPath, config);
+        const midi2spc::CompilationResult result =
+            midi2spc::Compiler(bundledPackBank()).compile(song, config);
+        if (!result.canExportSpc) {
+            std::cerr << "Not exportable to SPC: " << inputPath << '\n';
+            for (const std::string& blocker : result.blockerReasons) {
+                std::cerr << "  " << blocker << '\n';
+            }
+            return 1;
+        }
+
+        std::ofstream out(outputPath, std::ios::binary);
+        if (!out) {
+            std::cerr << "Cannot write " << outputPath << '\n';
+            return 1;
+        }
+        out.write(
+            reinterpret_cast<const char*>(result.spc.data.data()),
+            static_cast<std::streamsize>(result.spc.data.size())
+        );
+        out.close();
+
+        const midi2spc::AramBudget& budget = result.spc.aramBudget;
+        std::cout << "Compiled " << inputPath << " -> " << outputPath << '\n'
+                  << "ARAM: " << budget.used() << " / "
+                  << midi2spc::AramBudget::capacity << " bytes ("
+                  << result.spc.sampleCount << " samples)\n"
+                  << "Voice steals: " << result.voiceAllocation.totalVoiceSteals
+                  << " (sounding notes cut: "
+                  << result.voiceAllocation.soundingNoteCutCount
+                  << "), notes allocated: "
+                  << result.voiceAllocation.allocatedNoteCount << " of "
+                  << result.voiceAllocation.inputNoteCount << '\n';
+    } catch (const std::exception& error) {
+        std::cerr << "Compile error: " << error.what() << '\n';
+        return 1;
+    }
+    return 0;
+}
+
 void printUsage(const char* program) {
     std::cerr
         << "Usage: " << program
@@ -200,8 +619,180 @@ void printUsage(const char* program) {
            "[--first-layer-only] [--defer-encode] "
            "[--audit-pitch --soundfont <sf2|sf3>] "
            "[--drum-octave <midi key|all>:<octaves>] "
-           "<midi-file> [midi-file ...]\n";
+           "[--dump-tracker <mod|s3m|xm|it file>] "
+           "[--dump-tracker-samples <mod|s3m|xm|it file>] "
+           "[--dump-tracker-ir <mod|s3m|xm|it file>] "
+           "[-o <output.spc> [--detect-echo-channels]] "
+           "<midi-file|mod|s3m|xm|it file> [file ...]\n";
 }
+
+
+
+// Note label for a libxmp note code: MIDI key is the code minus one.
+std::string trackerNoteLabel(std::uint8_t note) {
+    switch (note) {
+        case 0: return "---";
+        case 0x81: return "OFF";
+        case 0x82: return "CUT";
+        case 0x83: return "FADE";
+        default: break;
+    }
+    static constexpr std::array<const char*, 12> names = {
+        "C-", "C#", "D-", "D#", "E-", "F-",
+        "F#", "G-", "G#", "A-", "A#", "B-"
+    };
+    const int key = note - 1;
+    return std::string(names[key % 12]) + std::to_string(key / 12 - 1);
+}
+
+std::string envelopeSummary(const midi2spc::ir::Envelope& envelope) {
+    if (!envelope.enabled) {
+        return "off";
+    }
+    std::ostringstream text;
+    text << envelope.points.size() << " pts";
+    if (envelope.sustain) {
+        text << ", sustain " << envelope.sustainStart << "-"
+             << envelope.sustainEnd;
+    }
+    if (envelope.loop) {
+        text << ", loop " << envelope.loopStart << "-" << envelope.loopEnd;
+    }
+    if (envelope.sustainLoop) {
+        text << ", sustain loop";
+    }
+    return text.str();
+}
+
+// Prints a summary of a tracker module as libxmp loaded it. Useful to check
+// the loader against a file before the unroller uses it.
+int runDumpTracker(const std::string& path) {
+    try {
+        const midi2spc::tracker::TrackerModule module =
+            midi2spc::tracker::loadTrackerModule(path);
+        const midi2spc::ir::Song& song = module.song;
+
+        std::cout << "Title: \"" << song.title << "\"\n"
+                  << "Format: " << module.formatName << '\n'
+                  << "Channels: " << module.channelCount
+                  << ", initial speed " << module.initialSpeed
+                  << ", BPM " << song.tempo.front().bpm
+                  << ", volume base " << module.volumeBase
+                  << ", frequencies "
+                  << (module.linearFrequencies ? "linear" : "Amiga")
+                  << ", restart " << module.restartPosition << '\n';
+
+        std::cout << "Orders (" << module.orders.size() << "):";
+        for (const int order : module.orders) {
+            std::cout << ' ';
+            if (order >= static_cast<int>(module.patterns.size())) {
+                std::cout << (order == 0xFE ? "skip" : order == 0xFF ? "end"
+                                                                     : "?");
+            } else {
+                std::cout << order;
+            }
+        }
+        std::cout << '\n';
+        for (std::size_t index = 0; index < module.sequences.size(); ++index) {
+            std::cout << "Sequence " << index << ": entry "
+                      << module.sequences[index].entryPoint << ", duration "
+                      << module.sequences[index].duration << '\n';
+        }
+
+        std::cout << "\nPatterns (" << module.patterns.size() << "):\n";
+        for (std::size_t index = 0; index < module.patterns.size(); ++index) {
+            const midi2spc::tracker::Pattern& pattern = module.patterns[index];
+            std::size_t notes = 0;
+            std::size_t effects = 0;
+            for (const midi2spc::tracker::Cell& cell : pattern.cells) {
+                notes += cell.note != 0;
+                effects += cell.effect != 0 || cell.volumeEffect != 0;
+            }
+            std::cout << "  " << index << ": " << pattern.rows << " rows, "
+                      << notes << " notes, " << effects << " effects\n";
+        }
+        if (!module.patterns.empty()) {
+            const midi2spc::tracker::Pattern& first = module.patterns.front();
+            const int channels = module.channelCount;
+            const int shownRows = std::min(first.rows, 8);
+            std::cout << "  Pattern 0, first " << shownRows << " rows:\n";
+            for (int row = 0; row < shownRows; ++row) {
+                std::cout << "    " << std::setw(2) << std::setfill('0')
+                          << row << std::setfill(' ');
+                for (int channel = 0; channel < channels; ++channel) {
+                    const midi2spc::tracker::Cell& cell =
+                        first.cells[static_cast<std::size_t>(row) *
+                                        channels + channel];
+                    std::cout << " | " << trackerNoteLabel(cell.note) << ' '
+                              << std::hex << std::uppercase << std::setw(2)
+                              << std::setfill('0')
+                              << static_cast<int>(cell.instrument) << ' '
+                              << std::setw(2)
+                              << static_cast<int>(cell.volume) << ' '
+                              << std::setw(2)
+                              << static_cast<int>(cell.effect)
+                              << std::setw(2)
+                              << static_cast<int>(cell.effectParam)
+                              << std::dec << std::setfill(' ');
+                }
+                std::cout << '\n';
+            }
+        }
+
+        std::cout << "\nInstruments (" << song.instruments.size() << "):\n";
+        for (std::size_t index = 0; index < song.instruments.size(); ++index) {
+            const midi2spc::ir::Instrument& instrument = song.instruments[index];
+            std::cout << "  " << index + 1 << " \"" << instrument.name
+                      << "\": global volume " << instrument.globalVolume
+                      << ", fadeout " << instrument.fadeout << '\n';
+            std::cout << "     envelopes: volume "
+                      << envelopeSummary(instrument.volumeEnvelope)
+                      << "; panning " << envelopeSummary(instrument.panningEnvelope)
+                      << "; pitch " << envelopeSummary(instrument.pitchEnvelope)
+                      << '\n';
+            for (std::size_t sub = 0; sub < instrument.subs.size(); ++sub) {
+                const midi2spc::ir::SubInstrument& entry = instrument.subs[sub];
+                std::cout << "     sub " << sub << ": sample "
+                          << entry.sampleIndex << ", volume "
+                          << entry.defaultVolume << ", transpose "
+                          << entry.transpose << ", finetune "
+                          << entry.finetune << ", NNA "
+                          << static_cast<int>(entry.voice.newNoteAction)
+                          << ", DCT "
+                          << static_cast<int>(entry.voice.duplicateCheck)
+                          << ", DCA "
+                          << static_cast<int>(entry.voice.duplicateAction)
+                          << '\n';
+            }
+        }
+
+        std::cout << "\nSamples (" << song.samples.size() << "):\n";
+        for (std::size_t index = 0; index < song.samples.size(); ++index) {
+            const midi2spc::ir::Sample& sample = song.samples[index];
+            const char* loop = "none";
+            if (sample.loop == midi2spc::ir::LoopMode::Forward) {
+                loop = "forward";
+            } else if (sample.loop == midi2spc::ir::LoopMode::PingPong) {
+                loop = "ping-pong";
+            }
+            std::cout << "  " << index + 1 << " \"" << sample.name << "\": "
+                      << sample.pcm.size() << " frames, "
+                      << std::fixed << std::setprecision(2) << sample.c5Speed
+                      << " Hz, loop " << loop;
+            if (sample.loop != midi2spc::ir::LoopMode::None) {
+                std::cout << " " << sample.loopStart << "-"
+                          << sample.loopEnd;
+            }
+            std::cout << (sample.isOneShot ? ", one-shot" : "") << '\n';
+            std::cout << std::defaultfloat;
+        }
+    } catch (const std::exception& error) {
+        std::cerr << "Tracker error: " << error.what() << '\n';
+        return 1;
+    }
+    return 0;
+}
+
 
 struct ExerciseCase {
     std::string name;
@@ -1907,9 +2498,14 @@ int main(int argc, char** argv) {
     bool auditPitch = false;
     bool drumBakeReport = false;
     std::string convertFontPath;
+    std::string dumpTrackerPath;
+    std::string dumpTrackerSamplesPath;
+    std::string dumpTrackerIrPath;
     midi2spc::SoundFontConversionOptions convertOptions;
     std::string soundFontPath;
     std::string renderPrefix;
+    std::string outputPath;
+    bool detectEchoChannels = false;
     std::vector<std::string> midi_paths;
 
     for (int index = 1; index < argc; ++index) {
@@ -1983,6 +2579,24 @@ int main(int argc, char** argv) {
             cliOverrides.firstLayerOnly = true;
         } else if (argument == "--defer-encode") {
             cliOverrides.deferEncode = true;
+        } else if (argument == "--dump-tracker-samples") {
+            if (index + 1 >= argc) {
+                std::cerr << "--dump-tracker-samples needs a file\n";
+                return 2;
+            }
+            dumpTrackerSamplesPath = argv[++index];
+        } else if (argument == "--dump-tracker-ir") {
+            if (index + 1 >= argc) {
+                std::cerr << "--dump-tracker-ir needs a file\n";
+                return 2;
+            }
+            dumpTrackerIrPath = argv[++index];
+        } else if (argument == "--dump-tracker") {
+            if (index + 1 >= argc) {
+                std::cerr << "--dump-tracker needs a file\n";
+                return 2;
+            }
+            dumpTrackerPath = argv[++index];
         } else if (argument == "--convert-soundfont") {
             if (index + 1 >= argc) {
                 std::cerr << "--convert-soundfont needs a path\n";
@@ -2015,6 +2629,14 @@ int main(int argc, char** argv) {
                 return 2;
             }
             soundFontPath = argv[++index];
+        } else if (argument == "-o") {
+            if (index + 1 >= argc) {
+                std::cerr << "-o needs an output path\n";
+                return 2;
+            }
+            outputPath = argv[++index];
+        } else if (argument == "--detect-echo-channels") {
+            detectEchoChannels = true;
         } else if (argument == "-h" || argument == "--help") {
             printUsage(argv[0]);
             return 0;
@@ -2025,6 +2647,16 @@ int main(int argc, char** argv) {
         } else {
             midi_paths.push_back(argument);
         }
+    }
+
+    if (!dumpTrackerPath.empty()) {
+        return runDumpTracker(dumpTrackerPath);
+    }
+    if (!dumpTrackerSamplesPath.empty()) {
+        return runDumpTrackerSamples(dumpTrackerSamplesPath);
+    }
+    if (!dumpTrackerIrPath.empty()) {
+        return runDumpTrackerIr(dumpTrackerIrPath);
     }
 
     if (!convertFontPath.empty()) {
@@ -2128,6 +2760,22 @@ int main(int argc, char** argv) {
         }
     }
 
+    if (midi_paths.size() == 1 &&
+        (!outputPath.empty() ||
+         midi2spc::isTrackerSongPath(midi_paths.front()))) {
+        // Tracker modules always compile. A MIDI file compiles only with -o,
+        // so the MIDI summary below stays as it was.
+        const std::string& input = midi_paths.front();
+        std::string output = outputPath;
+        if (output.empty()) {
+            output = std::filesystem::path(input)
+                         .replace_extension(".spc")
+                         .string();
+        }
+        midi2spc::OptimizerConfig config;
+        config.detectEchoChannels = detectEchoChannels;
+        return runCompileToSpc(input, output, config);
+    }
     if (midi_paths.size() > 1) {
         std::cerr << "Only one MIDI file may be specified.\n";
         printUsage(argv[0]);

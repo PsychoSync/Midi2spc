@@ -20,6 +20,14 @@ add_library(midi2spc_core
     src/SampleConditioning.cpp
     src/SDspModel.cpp
     src/SongSplitter.cpp
+    src/TrackerLoader.cpp
+    src/TrackerSamplePipeline.cpp
+    src/TrackerUnroller.cpp
+    src/TrackerEchoDetector.cpp
+    src/IrLowering.cpp
+    src/SongLoader.cpp
+    src/TrackerCompile.cpp
+    src/EmbeddedSample.cpp
 )
 
 add_library(midi2spc::core ALIAS midi2spc_core)
@@ -31,5 +39,8 @@ target_include_directories(midi2spc_core
 )
 
 target_compile_features(midi2spc_core PUBLIC cxx_std_20)
-target_link_libraries(midi2spc_core PUBLIC midifile)
+target_link_libraries(midi2spc_core
+    PUBLIC midifile
+    PRIVATE libxmp::xmp_static
+)
 midi2spc_optimize(midi2spc_core)

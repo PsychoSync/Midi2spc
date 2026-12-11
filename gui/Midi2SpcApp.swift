@@ -3,6 +3,11 @@ import AVFoundation
 import SwiftUI
 import UniformTypeIdentifiers
 
+// Extensions the song loader reads. Tracker modules are the last four.
+private let trackerSongExtensions: Set<String> = ["mod", "s3m", "xm", "it"]
+private let supportedSongExtensions: Set<String> =
+    trackerSongExtensions.union(["mid", "midi"])
+
 @MainActor
 final class OptimizerConfig: ObservableObject {
     init() {
@@ -51,6 +56,7 @@ final class OptimizerConfig: ObservableObject {
     @Published var sustainTailTruncationThreshold = 6
     @Published var extractHardwareEcho = true
     @Published var maxEchoDelay = 15
+    @Published var detectEchoChannels = false
     @Published var enableHocketChannelPacking = true
     @Published var minHocketGapMs = 15
     @Published var useUniversalPlaceholderBrr = false
@@ -179,6 +185,7 @@ final class OptimizerConfig: ObservableObject {
             min(8, max(1, document.sustainTailTruncationThreshold))
         extractHardwareEcho = document.extractHardwareEcho
         maxEchoDelay = min(15, max(0, document.maxEchoDelay))
+        detectEchoChannels = document.detectEchoChannels ?? false
         enableHocketChannelPacking = document.enableHocketChannelPacking
         minHocketGapMs = min(100, max(0, document.minHocketGapMs))
         useUniversalPlaceholderBrr =
@@ -433,6 +440,7 @@ final class OptimizerConfig: ObservableObject {
                 sustainTailTruncationThreshold,
             extractHardwareEcho: extractHardwareEcho,
             maxEchoDelay: maxEchoDelay,
+            detectEchoChannels: detectEchoChannels,
             enableHocketChannelPacking: enableHocketChannelPacking,
             minHocketGapMs: minHocketGapMs,
             useUniversalPlaceholderBrr:
@@ -606,6 +614,7 @@ struct OptimizerConfigDocument: Codable {
     let sustainTailTruncationThreshold: Int
     let extractHardwareEcho: Bool
     let maxEchoDelay: Int
+    let detectEchoChannels: Bool?
     let enableHocketChannelPacking: Bool
     let minHocketGapMs: Int
     let useUniversalPlaceholderBrr: Bool?
@@ -760,16 +769,24 @@ final class AppState: ObservableObject {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
-        panel.allowedContentTypes = [
-            UTType(filenameExtension: "mid")!,
-            UTType(filenameExtension: "midi")!
-        ]
-
+        panel.allowedContentTypes = supportedSongExtensions
+            .sorted()
+            .compactMap { UTType(filenameExtension: $0) }
         NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK, let url = panel.url else {
+        guard panel.runModal() == .OK,
+              let url = panel.url else {
             return
         }
         openMIDI(url: url)
+    }
+
+    var loadedSongIsTracker: Bool {
+        guard let loadedMidiURL else {
+            return false
+        }
+        return trackerSongExtensions.contains(
+            loadedMidiURL.pathExtension.lowercased()
+        )
     }
 
     func openMIDI(url: URL) {
@@ -886,6 +903,8 @@ final class AppState: ObservableObject {
             optimizer.extractHardwareEcho
         bridgeConfig.maxEchoDelay =
             optimizer.maxEchoDelay
+        bridgeConfig.detectEchoChannels =
+            optimizer.detectEchoChannels
         bridgeConfig.enableHocketChannelPacking =
             optimizer.enableHocketChannelPacking
         bridgeConfig.minHocketGapMs =
@@ -1563,6 +1582,7 @@ final class AppState: ObservableObject {
         optimizer.enableDynamicVoiceAllocation =
             true
         optimizer.extractHardwareEcho = false
+        optimizer.detectEchoChannels = false
         optimizer.enableHocketChannelPacking =
             false
         optimizer.useUniversalPlaceholderBrr =
@@ -6359,6 +6379,18 @@ struct OptimizerSidebar: View {
 
                 GroupBox("Echo & Channel Packing") {
                     VStack(alignment: .leading, spacing: 10) {
+                        if appState.loadedSongIsTracker {
+                            Toggle(
+                                "Consolidate Echo Channels (Trackers)",
+                                isOn: optimizerBinding(
+                                    \.detectEchoChannels
+                                )
+                            )
+                            .help(
+                                "Folds a delayed, quieter copy of a channel into the channel it copies, and plays that channel through the S-DSP echo."
+                            )
+                        }
+
                         Toggle(
                             "Extract Hardware Echo",
                             isOn: $appState.optimizer.extractHardwareEcho
@@ -6614,14 +6646,14 @@ struct AnalysisMainView: View {
                         Text("MIDI Analysis")
                             .font(.headline)
                         Text(appState.analysis?.sourcePath
-                             ?? "Drop a .mid file or choose File → Open MIDI")
+                             ?? "Drop a .mid or tracker module or choose File → Load MIDI / Module")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
                     Spacer()
-                    Button("Open MIDI") {
+                    Button("Load MIDI / Module") {
                         appState.openMIDI()
                     }
                     .keyboardShortcut("o", modifiers: .command)
@@ -6808,7 +6840,7 @@ struct AnalysisMainView: View {
                             .foregroundStyle(.tertiary)
                         Text("No MIDI loaded")
                             .font(.headline)
-                        Text("Open a file or drag a .mid document onto this window.")
+                        Text("Open a file or drag a .mid or tracker module onto this window.")
                             .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, minHeight: 380)
@@ -6839,10 +6871,10 @@ struct MidiDropDelegate: DropDelegate {
                 return
             }
             let path = url.pathExtension.lowercased()
-            guard path == "mid" || path == "midi" else {
+            guard supportedSongExtensions.contains(path) else {
                 Task { @MainActor in
                     appState.alertMessage =
-                        "Only .mid and .midi files are supported."
+                        "Only .mid, .midi, .mod, .s3m, .xm and .it files are supported."
                 }
                 return
             }
@@ -7004,7 +7036,7 @@ struct Midi2SpcCommands: Commands {
 
             Divider()
 
-            Button("Open MIDI...") {
+            Button("Load MIDI / Module...") {
                 appState?.openMIDI()
             }
             .keyboardShortcut("o", modifiers: .command)

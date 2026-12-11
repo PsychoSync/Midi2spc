@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <map>
 #include <string>
@@ -166,6 +167,116 @@ std::size_t blockBytes(const SequenceBar& bar) {
     );
 }
 
+// Smallest change of each tracker control that a listener can hear, in the
+// control's own units. Volume and pan are 0..127. A pitch slide is in 1/256
+// semitone, so this deadband is about 4 cents.
+constexpr int kTrackerVolumeDeadband = 3;
+constexpr int kTrackerPanDeadband = 4;
+constexpr int kTrackerPitchDeadband = 10;
+
+// Lossy thinning for tracker songs. A controller or pitch slide is kept when
+// it moves by a perceptible amount from the last value the sequence sets for
+// its key. The error of the held value is therefore bounded by the deadband.
+// The last event of each key is always kept so every control ends where the
+// song leaves it. A note-on resets the keys of its channel, because the note
+// writes its own volume and pitch.
+std::vector<CompactSequenceEvent> thinTrackerControllers(
+    const std::vector<CompactSequenceEvent>& events,
+    int scale
+) {
+    const int volumeDeadband = kTrackerVolumeDeadband * scale;
+    const int panDeadband = kTrackerPanDeadband * scale;
+    const int pitchDeadband = kTrackerPitchDeadband * scale;
+    const auto keyOf = [](const CompactSequenceEvent& event) {
+        const std::int64_t kind =
+            event.op == CompactSequenceOp::PitchSlide ? 1 : 0;
+        return (static_cast<std::int64_t>(event.channel) << 40) |
+               (kind << 32) |
+               static_cast<std::uint32_t>(event.controller);
+    };
+    const auto isControl = [](const CompactSequenceEvent& event) {
+        return event.op == CompactSequenceOp::Controller ||
+               event.op == CompactSequenceOp::PitchSlide;
+    };
+
+    std::map<std::int64_t, std::size_t> lastIndex;
+    for (std::size_t index = 0; index < events.size(); ++index) {
+        if (isControl(events[index])) {
+            lastIndex[keyOf(events[index])] = index;
+        }
+    }
+
+    // The first pass updates each key once per tick, where the change is
+    // audible, so fades stay smooth. Retry passes hold longer (3 and 6
+    // ticks): fewer events, at the cost of steppier fades.
+    const std::int64_t interval =
+        scale <= 1 ? 1 : (scale == 2 ? 3 : 6);
+    struct Held {
+        std::int64_t tick = 0;
+        int value = 0;
+        int volume = 0;
+        int pan = 0;
+    };
+    std::map<std::int64_t, Held> held;
+    std::vector<CompactSequenceEvent> kept;
+    kept.reserve(events.size());
+    for (std::size_t index = 0; index < events.size(); ++index) {
+        const CompactSequenceEvent& event = events[index];
+        if (event.op == CompactSequenceOp::NoteOn) {
+            const auto channel = static_cast<std::int64_t>(event.channel);
+            for (auto it = held.begin(); it != held.end();) {
+                if ((it->first >> 40) == channel) {
+                    it = held.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            kept.push_back(event);
+            continue;
+        }
+        if (!isControl(event)) {
+            kept.push_back(event);
+            continue;
+        }
+
+        const std::int64_t key = keyOf(event);
+        const bool isLast = lastIndex[key] == index;
+        const auto found = held.find(key);
+        const bool isFirst = found == held.end();
+        Held next;
+        next.tick = event.tick;
+        bool changed = false;
+        if (event.op == CompactSequenceOp::PitchSlide) {
+            next.value = event.value;
+            changed = !isFirst &&
+                std::abs(event.value - found->second.value) >= pitchDeadband;
+        } else if (event.controller == kTrackerStereoController) {
+            // Packed as volume * 256 + pan.
+            next.volume = event.value / 256;
+            next.pan = event.value % 256;
+            changed = !isFirst &&
+                (std::abs(next.volume - found->second.volume) >=
+                     volumeDeadband ||
+                 std::abs(next.pan - found->second.pan) >= panDeadband);
+        } else {
+            next.value = event.value;
+            changed = !isFirst &&
+                std::abs(event.value - found->second.value) >= volumeDeadband;
+        }
+        // Pitch is never held: a slide moves by more than the deadband on
+        // every tick, and a held value would turn the glide into steps.
+        const bool due = isFirst || isLast ||
+            (changed &&
+             (event.op == CompactSequenceOp::PitchSlide ||
+              event.tick - found->second.tick >= interval));
+        if (due) {
+            held[key] = next;
+            kept.push_back(event);
+        }
+    }
+    return kept;
+}
+
 } // namespace
 
 
@@ -265,7 +376,8 @@ SequenceCompactionResult SequenceCompactor::compact(
     );
 
     if (config_.thinContinuousControllers &&
-        !preserveTimingFidelity) {
+        !preserveTimingFidelity &&
+        song.source_format == ir::SourceFormat::Midi) {
         std::vector<CompactSequenceEvent> thinned;
         std::int64_t previousStep = -1;
         std::int64_t previousControllerKey = -1;
@@ -305,40 +417,95 @@ SequenceCompactionResult SequenceCompactor::compact(
             previousValue = event.value;
         }
         normalized = std::move(thinned);
+    } else if (config_.thinContinuousControllers &&
+               !preserveTimingFidelity) {
+        normalized = thinTrackerControllers(
+            normalized,
+            std::max(1, config_.trackerThinningScale)
+        );
     }
 
     const std::int64_t barTicks =
         static_cast<std::int64_t>(
             result.effectivePpq * 4
         );
+    // Tracker songs slice bars where the unroller recorded them: at pattern
+    // starts and every 16 rows, so repeats of a pattern cut into the same bars
+    // whatever the speed. MIDI keeps fixed bars. The boundaries are scaled
+    // to the same tick domain normalize() uses.
+    const bool patternBars = !song.bar_boundaries.empty();
+    std::vector<std::int64_t> bounds;
+    if (patternBars) {
+        const double ratio =
+            static_cast<double>(result.effectivePpq) /
+            static_cast<double>(
+                std::max(1, song.ticks_per_quarter_note)
+            );
+        bounds.reserve(song.bar_boundaries.size());
+        for (const std::int64_t boundary : song.bar_boundaries) {
+            bounds.push_back(static_cast<std::int64_t>(
+                std::llround(static_cast<double>(boundary) * ratio)
+            ));
+        }
+    }
+    struct BarSpan {
+        std::int64_t index = 0;
+        std::int64_t start = 0;
+        std::int64_t end = 0;
+    };
+    const auto spanOf = [&](std::int64_t tick) {
+        BarSpan span;
+        if (!patternBars) {
+            span.index = tick / barTicks;
+            span.start = span.index * barTicks;
+            span.end = span.start + barTicks;
+            return span;
+        }
+        const auto next = std::upper_bound(bounds.begin(), bounds.end(), tick);
+        const auto found = next - bounds.begin();
+        span.index = std::max<std::int64_t>(found - 1, 0);
+        span.start = found > 0 ? bounds[static_cast<std::size_t>(found - 1)] : 0;
+        span.end = next != bounds.end()
+            ? *next
+            : std::max<std::int64_t>(
+                  static_cast<std::int64_t>(std::llround(
+                      static_cast<double>(song.duration_ticks) *
+                      static_cast<double>(result.effectivePpq) /
+                      static_cast<double>(
+                          std::max(1, song.ticks_per_quarter_note)
+                      ))),
+                  tick + 1
+              );
+        return span;
+    };
     std::map<std::int64_t, SequenceBar> bars;
+    std::map<std::int64_t, std::int64_t> barStartTick;
     for (const CompactSequenceEvent& event :
          normalized) {
-        const std::int64_t barIndex =
-            event.tick / barTicks;
-        SequenceBar& bar = bars[barIndex];
+        const BarSpan span = spanOf(event.tick);
+        SequenceBar& bar = bars[span.index];
         bar.startMilliseconds =
             quantizedTickMilliseconds(
                 song,
-                barIndex * barTicks,
+                span.start,
                 result.effectivePpq
             );
         bar.endMilliseconds =
             quantizedTickMilliseconds(
                 song,
-                (barIndex + 1) * barTicks,
+                span.end,
                 result.effectivePpq
             );
+        barStartTick[span.index] = span.start;
         bar.events.push_back(event);
     }
 
     if (!extractSubroutines) {
         result.mainBars.reserve(bars.size());
         for (auto& [barIndex, bar] : bars) {
-            (void)barIndex;
             for (CompactSequenceEvent& event :
                  bar.events) {
-                event.tick %= barTicks;
+                event.tick -= barStartTick.at(barIndex);
             }
             result.mainBars.push_back(
                 std::move(bar)
@@ -358,17 +525,27 @@ SequenceCompactionResult SequenceCompactor::compact(
     for (auto& [barIndex, bar] : bars) {
         for (CompactSequenceEvent& event :
              bar.events) {
-            event.tick %= barTicks;
+            event.tick -= barStartTick.at(barIndex);
         }
         const int reference =
             referencePitch(bar.events);
         references[barIndex] = reference;
-        groups[barKey(
+        BarKey key = barKey(
             bar.events,
             bar.startMilliseconds,
             config_.enableTransposedSubroutines,
             reference
-        )].push_back(barIndex);
+        );
+        if (patternBars) {
+            // Bars of different lengths never share a routine.
+            BarRow length{};
+            length[0] = -1;
+            length[1] = std::llround(
+                bar.endMilliseconds - bar.startMilliseconds + kTieBias
+            );
+            key.push_back(length);
+        }
+        groups[key].push_back(barIndex);
     }
 
     std::map<std::int64_t, std::size_t> barRoutine;

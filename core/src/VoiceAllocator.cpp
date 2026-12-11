@@ -92,6 +92,88 @@ bool hasLowerPriority(
     return left.note.pitch > right.note.pitch;
 }
 
+// A one-shot sample's first milliseconds are its transient (a drum hit's
+// attack). Stealing it there drops the hit, so it is protected while any other
+// voice can be stolen instead.
+constexpr double kOneShotAttackMilliseconds = 60.0;
+// A tracker note that reuses an S-DSP channel waits until the previous voice's
+// key-off has finished its release. KON restarts the envelope, so starting
+// earlier cuts the old sound in one step.
+constexpr double kTrackerReuseGapMilliseconds = 8.0;
+// A channel released this recently is still ringing out. Tracker notes take
+// a quieter free channel first when one exists.
+constexpr double kTrackerTailMilliseconds = 250.0;
+
+// Milliseconds from the song's start to `tick`, using the tempo events.
+double trackerMilliseconds(const SongIR& song, std::int64_t tick) {
+    const double ticksPerQuarter =
+        std::max(1, song.ticks_per_quarter_note);
+    double milliseconds = 0.0;
+    std::int64_t previous = 0;
+    double bpm =
+        song.tempo_events.empty() ? 120.0 : song.tempo_events.front().bpm;
+    for (const TempoEvent& tempo : song.tempo_events) {
+        if (tempo.tick >= tick) {
+            break;
+        }
+        if (tempo.tick > previous) {
+            milliseconds += static_cast<double>(tempo.tick - previous) *
+                            60'000.0 / (bpm * ticksPerQuarter);
+            previous = tempo.tick;
+        }
+        if (tempo.bpm > 0.0) {
+            bpm = tempo.bpm;
+        }
+    }
+    if (tick > previous) {
+        milliseconds += static_cast<double>(tick - previous) *
+                        60'000.0 / (bpm * ticksPerQuarter);
+    }
+    return milliseconds;
+}
+
+// Victim for a tracker song. An NNA tail goes first, oldest first. Otherwise
+// the lowest-priority voice that is not a one-shot inside its attack. Returns
+// active.size() when no voice qualifies, so the MIDI rules decide instead.
+std::size_t trackerStealVictim(
+    const std::vector<AllocatorNote>& active,
+    const SongIR& song,
+    std::int64_t tick,
+    VoicePriorityMode mode
+) {
+    std::size_t tail = active.size();
+    for (std::size_t index = 0; index < active.size(); ++index) {
+        if (active[index].note.is_nna_tail &&
+            (tail == active.size() ||
+             active[index].note.start_tick <
+                 active[tail].note.start_tick)) {
+            tail = index;
+        }
+    }
+    if (tail != active.size()) {
+        return tail;
+    }
+
+    const double nowMilliseconds = trackerMilliseconds(song, tick);
+    std::size_t victim = active.size();
+    for (std::size_t index = 0; index < active.size(); ++index) {
+        const AllocatorNote& voice = active[index];
+        const bool inAttack =
+            voice.note.is_one_shot &&
+            nowMilliseconds -
+                    trackerMilliseconds(song, voice.note.start_tick) <
+                kOneShotAttackMilliseconds;
+        if (inAttack) {
+            continue;
+        }
+        if (victim == active.size() ||
+            hasLowerPriority(voice, active[victim], mode)) {
+            victim = index;
+        }
+    }
+    return victim;
+}
+
 } // namespace
 
 VoiceAllocator::VoiceAllocator(
@@ -127,6 +209,9 @@ VoiceAllocationResult VoiceAllocator::allocate(
     const bool preserveSustainTails =
         config_.useAllAvailableVoices ||
         !config_.enableDynamicVoiceAllocation;
+    // Tracker songs steal by their own rules (see trackerStealVictim).
+    const bool trackerSong =
+        source.source_format != ir::SourceFormat::Midi;
 
     // A note takes one voice per SoundFont layer, as SpcCompiler will play
     // it. Bundled, baked and placeholder samples are always one voice.
@@ -292,6 +377,66 @@ VoiceAllocationResult VoiceAllocator::allocate(
     std::vector<AllocatorNote> active;
     active.reserve(8);
     std::array<bool, 8> channelUsed{};
+    // Tracker songs: the tick each S-DSP channel last went free (-1 when it
+    // never sounded). A reused channel waits for its release gap, and the free
+    // channel released longest ago is chosen first, so a fresh tail keeps
+    // ringing whenever another channel is idle.
+    std::array<std::int64_t, 8> releasedAt{};
+    releasedAt.fill(-1);
+    // Tracker songs: whether a voice's last release carries a tail (a fade or
+    // envelope decay). A plain key-off is silent within milliseconds.
+    std::array<bool, 8> releasedWithTail{};
+    // Tracker songs: each pattern channel has a home voice, ranked by its note
+    // count (busiest first, voice 0 upward). A repeated pattern then plays on
+    // the same voices every time, so its bars match and fold into a subroutine.
+    std::map<int, int> homeVoice;
+    // Tracker songs: the voice each pattern channel last started a note on.
+    std::map<int, int> lastVoice;
+    if (trackerSong) {
+        std::map<int, int> noteCounts;
+        for (const AllocatorNote& candidate : candidates) {
+            if (candidate.note.pattern_channel >= 0) {
+                ++noteCounts[candidate.note.pattern_channel];
+            }
+        }
+        std::vector<std::pair<int, int>> ranked(noteCounts.begin(), noteCounts.end());
+        std::stable_sort(
+            ranked.begin(),
+            ranked.end(),
+            [](const std::pair<int, int>& left, const std::pair<int, int>& right) {
+                return left.second > right.second;
+            }
+        );
+        for (std::size_t rank = 0; rank < ranked.size() && rank < 8; ++rank) {
+            homeVoice[ranked[rank].first] = static_cast<int>(rank);
+        }
+    }
+    // Tracker songs: a voice that was just released can take a new note only
+    // after the reuse gap. Its start moves to the first tick that is at least
+    // kTrackerReuseGapMilliseconds past the release, unless the note is too
+    // short to wait that long.
+    const auto earliestReuse = [&](
+        int channel,
+        std::int64_t tick,
+        std::int64_t end
+    ) -> std::int64_t {
+        const std::int64_t released =
+            releasedAt[static_cast<std::size_t>(channel)];
+        if (!trackerSong || released < 0 || released > tick) {
+            return tick;
+        }
+        const double releasedMilliseconds =
+            trackerMilliseconds(source, released);
+        std::int64_t start = released;
+        while (start < end &&
+               trackerMilliseconds(source, start) -
+                       releasedMilliseconds <
+                   kTrackerReuseGapMilliseconds) {
+            ++start;
+        }
+        // A note too short to wait out the gap keeps its own start.
+        return start > tick && start < end ? start : tick;
+    };
     int nextPreferredChannel = 0;
     std::map<int, std::vector<int>> trackVoiceChannels;
     std::map<int, std::vector<int>> reservedTrackChannels;
@@ -313,8 +458,88 @@ VoiceAllocationResult VoiceAllocator::allocate(
         }
     }
     auto chooseFreeChannel = [&](
-        int trackIndex
+        int trackIndex,
+        int patternChannel,
+        std::int64_t now
     ) -> int {
+        if (trackerSong) {
+            // A channel released within the last quarter second is still
+            // ringing out, so a free channel that has been quiet longer is
+            // preferred. A pattern channel's home voice comes first, then the
+            // voice it last used, so repeats keep to the same voices.
+            const double nowMilliseconds = trackerMilliseconds(source, now);
+            const auto quiet = [&](int index) {
+                const std::int64_t released =
+                    releasedAt[static_cast<std::size_t>(index)];
+                if (released < 0) {
+                    return true;
+                }
+                if (!releasedWithTail[static_cast<std::size_t>(index)]) {
+                    return released < now;
+                }
+                return nowMilliseconds -
+                           trackerMilliseconds(source, released) >=
+                       kTrackerTailMilliseconds;
+            };
+            const auto free = [&](int index) {
+                return !channelUsed[static_cast<std::size_t>(index)];
+            };
+            const auto home = homeVoice.find(patternChannel);
+            if (home != homeVoice.end()) {
+                // A pattern channel tries its home voice, then the voice it last
+                // used, then the other voices in order from home. Repeats make
+                // the same choices, so they fold. The last pass skips voices
+                // released at this tick, which would need the reuse gap.
+                const int first = home->second;
+                const auto last = lastVoice.find(patternChannel);
+                if (free(first) && quiet(first)) {
+                    return first;
+                }
+                if (last != lastVoice.end() &&
+                    free(last->second) && quiet(last->second)) {
+                    return last->second;
+                }
+                for (int step = 0; step < 8; ++step) {
+                    const int index = (first + step) % 8;
+                    if (free(index) && quiet(index)) {
+                        return index;
+                    }
+                }
+                for (int step = 0; step < 8; ++step) {
+                    const int index = (first + step) % 8;
+                    if (free(index) &&
+                        releasedAt[static_cast<std::size_t>(index)] < now) {
+                        return index;
+                    }
+                }
+            }
+            for (const int index : trackVoiceChannels[trackIndex]) {
+                if (free(index) && quiet(index)) {
+                    return index;
+                }
+            }
+            int chosen = -1;
+            for (int index = 0; index < 8; ++index) {
+                if (free(index) && quiet(index) &&
+                    (chosen < 0 ||
+                     releasedAt[static_cast<std::size_t>(index)] <
+                         releasedAt[static_cast<std::size_t>(chosen)])) {
+                    chosen = index;
+                }
+            }
+            if (chosen >= 0) {
+                return chosen;
+            }
+            for (int index = 0; index < 8; ++index) {
+                if (free(index) &&
+                    (chosen < 0 ||
+                     releasedAt[static_cast<std::size_t>(index)] <
+                         releasedAt[static_cast<std::size_t>(chosen)])) {
+                    chosen = index;
+                }
+            }
+            return chosen;
+        }
         for (const int index :
              reservedTrackChannels[trackIndex]) {
             if (!channelUsed[
@@ -367,6 +592,11 @@ VoiceAllocationResult VoiceAllocator::allocate(
                         channelUsed[
                             std::clamp(voice.note.channel, 0, 7)
                         ] = false;
+                        releasedAt[std::clamp(voice.note.channel, 0, 7)] =
+                            voice.effectiveEnd;
+                        releasedWithTail[std::clamp(voice.note.channel, 0, 7)] =
+                            voice.note.release_gain > 0 ||
+                            voice.note.release_ticks > 0.0;
                         return true;
                     }
                     return false;
@@ -378,9 +608,16 @@ VoiceAllocationResult VoiceAllocator::allocate(
         if (static_cast<int>(active.size()) < 8) {
             const int channel =
                 chooseFreeChannel(
-                    incoming.trackIndex
+                    incoming.trackIndex,
+                    incoming.note.pattern_channel,
+                    tick
                 );
             if (channel >= 0) {
+                incoming.note.start_tick =
+                    earliestReuse(channel, tick, incoming.effectiveEnd);
+                if (trackerSong && incoming.note.pattern_channel >= 0) {
+                    lastVoice[incoming.note.pattern_channel] = channel;
+                }
                 std::vector<int>& preferred =
                     trackVoiceChannels[
                         incoming.trackIndex
@@ -437,6 +674,13 @@ VoiceAllocationResult VoiceAllocator::allocate(
                         : incoming.note.channel;
                 allocation.gmBank =
                     incoming.note.gm_bank;
+                allocation.releaseGain =
+                    incoming.note.release_gain;
+                allocation.releaseTicks = incoming.note.release_ticks;
+                allocation.isNnaTail = incoming.note.is_nna_tail;
+                allocation.isOneShot = incoming.note.is_one_shot;
+                allocation.echoSend = incoming.note.echo_send;
+                allocation.pan = incoming.note.pan;
                 result.allocations.push_back(allocation);
             }
             continue;
@@ -448,8 +692,19 @@ VoiceAllocationResult VoiceAllocator::allocate(
         }
 
         std::size_t victimIndex = active.size();
+        if (trackerSong) {
+            victimIndex = trackerStealVictim(
+                active,
+                source,
+                tick,
+                config_.voicePriorityMode
+            );
+        }
+        const bool trackerVictim = victimIndex != active.size();
 
-        for (std::size_t index = 0; index < active.size(); ++index) {
+        for (std::size_t index = 0;
+             !trackerVictim && index < active.size();
+             ++index) {
             if (isSustainTail(active[index], tick)) {
                 if (victimIndex == active.size() ||
                     active[index].effectiveEnd >
@@ -490,6 +745,8 @@ VoiceAllocationResult VoiceAllocator::allocate(
         const AllocatorNote victim = active[victimIndex];
         active.erase(active.begin() +
                      static_cast<std::ptrdiff_t>(victimIndex));
+        releasedAt[std::clamp(channel, 0, 7)] = tick;
+        releasedWithTail[std::clamp(channel, 0, 7)] = false;
         result.stealEvents.push_back({
             tick,
             channel,
@@ -526,6 +783,8 @@ VoiceAllocationResult VoiceAllocator::allocate(
             }
         }
         incoming.note.channel = channel;
+        incoming.note.start_tick =
+            earliestReuse(channel, tick, incoming.effectiveEnd);
         active.push_back(incoming);
         ++result.totalVoiceSteals;
 
@@ -564,6 +823,11 @@ VoiceAllocationResult VoiceAllocator::allocate(
                 : incoming.note.channel;
         allocation.gmBank =
             incoming.note.gm_bank;
+        allocation.releaseGain = incoming.note.release_gain;
+        allocation.releaseTicks = incoming.note.release_ticks;
+        allocation.isNnaTail = incoming.note.is_nna_tail;
+        allocation.isOneShot = incoming.note.is_one_shot;
+        allocation.echoSend = incoming.note.echo_send;
         result.allocations.push_back(allocation);
     }
 
@@ -597,6 +861,13 @@ VoiceAllocationResult VoiceAllocator::allocate(
             allocation.sourceMidiChannel;
         track.notes.back().gm_bank =
             allocation.gmBank;
+        track.notes.back().release_gain =
+            static_cast<std::uint8_t>(allocation.releaseGain);
+        track.notes.back().release_ticks = allocation.releaseTicks;
+        track.notes.back().is_nna_tail = allocation.isNnaTail;
+        track.notes.back().is_one_shot = allocation.isOneShot;
+        track.notes.back().echo_send = allocation.echoSend;
+        track.notes.back().pan = allocation.pan;
     }
 
     for (Track& track : result.song.tracks) {
