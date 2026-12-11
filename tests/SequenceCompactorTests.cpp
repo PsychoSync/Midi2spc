@@ -156,9 +156,11 @@ TEST_CASE("Transposed patterns reuse one pitch-patched subroutine",
 
     const midi2spc::SpcCompilationResult result =
         midi2spc::SpcCompiler(config).compile(score);
+    // Raw notes now cost 3-5 bytes, so the 8 bytes of patches per transposed
+    // note are a larger share of the fold than before.
     REQUIRE(result.sequenceSubroutines == 1);
-    REQUIRE(result.sequenceBytes * 10 <=
-            result.rawSequenceBytes * 5);
+    REQUIRE(result.sequenceBytes * 4 <=
+            result.rawSequenceBytes * 3);
     REQUIRE(result.validSpcImage);
 
     SNES_SPC* emulator = spc_new();

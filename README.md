@@ -280,18 +280,23 @@ until its next note. Drums and percussion are not procedural.
 ## Sequence compression
 
 The SPC sequence is a compact bytecode run by a small SPC700 interpreter in the
-driver (`core/src/SpcSequenceEncoder.cpp`). Each opcode is a few bytes:
-`NoteOn` (channel base, pitch, left and right volume; the channel mask comes
-from the base), `NoteOnMono` (the same with one volume byte, used when both
-channels match, which is almost always), `NoteOff`, `Wait` (ms), `DspWrite`,
-`SetSample` (channel base and sample index, 3 bytes; the driver reads the
-sample's SRCN, ADSR and GAIN from a per-sample table placed after the code: 4
-bytes per sample, or 8 when the song has procedural vibrato or a per-voice
-echo send, which adds the flags and the vibrato step), `SetVoice` (the full
-8-byte form, used only for hardware-noise samples),
-`Call`/`Return` for subroutines, and `Patch` for transposed calls. A note costs
-about 5 bytes plus its waits, down from roughly 75 bytes when every note was
-emitted as straight-line S-DSP register writes.
+driver (`core/src/SpcSequenceEncoder.cpp`). Single operations are an opcode and
+operands: `Wait` (128 to 255 ms), `SetVoice` (hardware-noise samples),
+`Call`/`Return` for subroutines, `Patch` for transposed calls, and `Jump` for
+loops. Opcodes `0x40`-`0x7F` are channel families, `0x40 | kind << 3 | channel`,
+so the channel costs no operand byte: `NoteOff` (no operands), `NoteOn` (pitch,
+left and right volume), `NoteOnMono` (pitch and one volume byte, when both
+channels match), `NoteOnSameVol` (pitch only, when the channel's volume registers
+already hold the note's volume), `PitchSet`, `VolumeSet`, `SetSample` (the sample
+index; the driver reads the sample's SRCN, ADSR and GAIN from a per-sample table
+placed after the code: 4 bytes per sample, or 8 when the song has procedural
+vibrato or a per-voice echo send, which adds the flags and the vibrato step), and
+`Release` (the GAIN decay code). Opcodes `0x80`-`0xFF` are one-byte waits of 1 to
+127 ms. A note costs 3 to 5 bytes plus its waits.
+
+The encoder tracks what each channel's volume registers hold. It forgets that at
+subroutine calls, returns and loop targets, where the driver's registers are no
+longer known, so the next note or volume change sends its volume in full.
 
 Compression is lossless first. Bars whose events, relative millisecond timing,
 and sample identities match exactly are stored once as a subroutine and called

@@ -16,6 +16,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <set>
@@ -142,17 +143,18 @@ void requireValidSpc(const std::vector<std::uint8_t>& spc) {
     REQUIRE(header == "SNES-SPC700 Sound File Data");
 }
 
-// Counts Release sequence operations (opcode 9, a base that is a voice's, and
-// a GAIN exponential-decrease code) in ARAM.
+// Counts Release sequence operations (the channel family for Release, with a
+// GAIN exponential-decrease code) in ARAM.
 int countReleaseOps(const std::vector<std::uint8_t>& spc) {
+    constexpr std::uint8_t kReleaseFamily =
+        midi2spc::SpcOp::family(midi2spc::SpcOp::Kind::Release, 0) & 0xF8;
     int count = 0;
     for (std::size_t index = kAramStart;
          index + 2 < spc.size() && index < kAramStart + kAramSize;
          ++index) {
-        const std::uint8_t base = spc[index + 1];
-        const std::uint8_t gain = spc[index + 2];
-        if (spc[index] == midi2spc::SpcOp::Release && base <= 0x70 &&
-            (base & 0x0F) == 0 && gain >= 0xA1 && gain <= 0xBF) {
+        const std::uint8_t op = spc[index];
+        const std::uint8_t gain = spc[index + 1];
+        if ((op & 0xF8) == kReleaseFamily && gain >= 0xA1 && gain <= 0xBF) {
             ++count;
         }
     }
@@ -1107,4 +1109,256 @@ TEST_CASE("Echo consolidation reverts when its echo buffer costs more than it sa
     CHECK(echoed.compilation.spc.aramBudget.echo_buffer == 0);
     CHECK(echoed.compilation.spc.aramBudget.used() ==
           plain.compilation.spc.aramBudget.used());
+}
+
+namespace {
+
+// Operand sizes of the sequence opcodes (see SpcOp). Zero for an opcode the
+// encoder does not emit.
+std::size_t sequenceOpSize(std::uint8_t op) {
+    namespace SpcOp = midi2spc::SpcOp;
+    if (op >= SpcOp::ShortWait) {
+        return 1;
+    }
+    if (op >= SpcOp::Family) {
+        constexpr std::array<std::size_t, 8> sizes = {1, 5, 4, 3, 3, 3, 2, 2};
+        return sizes[(op >> 3) & 7];
+    }
+    switch (op) {
+        case SpcOp::End:
+        case SpcOp::Return:
+            return 1;
+        case SpcOp::Wait:
+            return 2;
+        case SpcOp::Call:
+        case SpcOp::Jump:
+            return 3;
+        case SpcOp::Patch:
+            return 4;
+        case SpcOp::SetVoice:
+            return 8;
+        default:
+            return 0;
+    }
+}
+
+// The opcodes of the sequence region (subroutines, then the main sequence),
+// in order, with their operands skipped.
+std::vector<std::uint8_t> sequenceOps(const midi2spc::SpcDriverImage& image) {
+    std::vector<std::uint8_t> ops;
+    std::size_t index = image.codeBytes;
+    while (index < image.bytes.size()) {
+        const std::uint8_t op = image.bytes[index];
+        const std::size_t size = sequenceOpSize(op);
+        REQUIRE(size > 0);
+        ops.push_back(op);
+        index += size;
+    }
+    return ops;
+}
+
+// A stereo note on `channel` with the given left and right volumes.
+CompactSequenceEvent noteAt(double milliseconds, int channel, int left, int right) {
+    CompactSequenceEvent event;
+    event.op = CompactSequenceOp::NoteOn;
+    event.milliseconds = milliseconds;
+    event.channel = channel;
+    event.pitch = 60;
+    event.velocity = 100;
+    event.velocityLeft = left;
+    event.velocityRight = right;
+    return event;
+}
+
+// A stereo volume controller on `channel`, as the tracker unroller emits.
+CompactSequenceEvent volumeAt(double milliseconds, int channel, int left, int right) {
+    CompactSequenceEvent event;
+    event.op = CompactSequenceOp::Controller;
+    event.milliseconds = milliseconds;
+    event.channel = channel;
+    event.controller = kTrackerStereoController;
+    event.velocityLeft = left;
+    event.velocityRight = right;
+    return event;
+}
+
+// Encodes events as one main bar, with no subroutines and no loop.
+midi2spc::SpcDriverImage encodeMain(std::vector<CompactSequenceEvent> events) {
+    SequenceCompactionResult compaction;
+    SequenceBar bar;
+    bar.events = std::move(events);
+    compaction.mainBars.push_back(bar);
+    const std::vector<midi2spc::EncoderSample> samples(1);
+    return midi2spc::encodeSpcDriver(compaction, samples, {});
+}
+
+} // namespace
+
+TEST_CASE("Repeated notes at one volume send NoteOnSameVol without volume bytes",
+          "[tracker][sequence]") {
+    // Channel 2: SetSample 0x72, NoteOn 0x4A, NoteOnSameVol 0x5A, 50 ms short
+    // waits 0xB2, End 0x00.
+    const std::vector<std::uint8_t> expected = {
+        0x72, 0x4A, 0xB2, 0x5A, 0xB2, 0x5A, 0xB2, 0x5A, 0x00};
+    const auto image = encodeMain({
+        noteAt(0, 2, 90, 40), noteAt(50, 2, 90, 40),
+        noteAt(100, 2, 90, 40), noteAt(150, 2, 90, 40)});
+    CHECK(sequenceOps(image) == expected);
+}
+
+TEST_CASE("A volume change sends VolumeSet and the next note at it is compact",
+          "[tracker][sequence]") {
+    const std::vector<std::uint8_t> expected = {
+        0x72, 0x4A, 0xB2, 0x6A, 0xB2, 0x5A, 0x00};
+    const auto image = encodeMain({
+        noteAt(0, 2, 90, 40), volumeAt(50, 2, 60, 60), noteAt(100, 2, 60, 60)});
+    CHECK(sequenceOps(image) == expected);
+}
+
+TEST_CASE("A volume controller that repeats the channel volume sends nothing",
+          "[tracker][sequence]") {
+    // The second controller finds the registers already at 60/60: only its
+    // 10 ms wait remains.
+    const std::vector<std::uint8_t> expected = {
+        0x72, 0x4A, 0xB2, 0x6A, 0x8A, 0x00};
+    const auto image = encodeMain({
+        noteAt(0, 2, 90, 40), volumeAt(50, 2, 60, 60), volumeAt(60, 2, 60, 60)});
+    CHECK(sequenceOps(image) == expected);
+}
+
+TEST_CASE("A subroutine call forgets the channel volume", "[tracker][sequence]") {
+    // Routine: SetSample, NoteOn, 100 ms wait, Return. Main: Call, then the
+    // note after the call sends its volume again (NoteOn, not NoteOnSameVol).
+    SequenceCompactionResult compaction;
+    SequenceSubroutine routine;
+    routine.events = {noteAt(0, 0, 90, 40)};
+    routine.startMilliseconds = 0.0;
+    routine.endMilliseconds = 100.0;
+    compaction.subroutines.push_back(routine);
+    SequenceBar call;
+    call.signature = 0;
+    call.startMilliseconds = 0.0;
+    call.endMilliseconds = 100.0;
+    SequenceBar after;
+    after.events = {noteAt(100, 0, 90, 40)};
+    after.startMilliseconds = 100.0;
+    after.endMilliseconds = 200.0;
+    compaction.mainBars = {call, after};
+    const std::vector<midi2spc::EncoderSample> samples(1);
+    const auto image = midi2spc::encodeSpcDriver(compaction, samples, {});
+
+    const std::vector<std::uint8_t> expected = {
+        0x70, 0x48, 0xE4, 0x06, 0x05, 0x70, 0x48, 0x00};
+    CHECK(sequenceOps(image) == expected);
+}
+
+TEST_CASE("A loop target forgets the channel volume", "[tracker][sequence]") {
+    SequenceCompactionResult compaction;
+    SequenceBar first;
+    first.events = {noteAt(0, 0, 90, 40)};
+    first.startMilliseconds = 0.0;
+    first.endMilliseconds = 100.0;
+    SequenceBar target;
+    target.events = {noteAt(100, 0, 90, 40)};
+    target.startMilliseconds = 100.0;
+    target.endMilliseconds = 200.0;
+    compaction.mainBars = {first, target};
+    midi2spc::SpcDriverParameters parameters;
+    parameters.loop.enabled = true;
+    parameters.loop.startMilliseconds = 100.0;
+    parameters.loop.durationMilliseconds = 200.0;
+    const std::vector<midi2spc::EncoderSample> samples(1);
+    const auto image = midi2spc::encodeSpcDriver(compaction, samples, parameters);
+
+    // The target re-sends SetSample and the full NoteOn, then Jump 0x0C.
+    const std::vector<std::uint8_t> expected = {
+        0x70, 0x48, 0xE4, 0x70, 0x48, 0xE4, 0x0C};
+    CHECK(sequenceOps(image) == expected);
+}
+
+TEST_CASE("Waits up to 127 ms are one byte and longer waits two",
+          "[tracker][sequence]") {
+    const std::vector<std::uint8_t> expected = {
+        0xFF, 0x70, 0x48, 0x01, 0x58, 0x00};
+    const auto image = encodeMain({noteAt(127, 0, 90, 40), noteAt(327, 0, 90, 40)});
+    CHECK(sequenceOps(image) == expected);
+}
+
+TEST_CASE("NoteOff and a pitch slide each use one channel-packed opcode",
+          "[tracker][sequence]") {
+    CompactSequenceEvent slide;
+    slide.op = CompactSequenceOp::PitchSlide;
+    slide.milliseconds = 20.0;
+    slide.channel = 1;
+    CompactSequenceEvent off;
+    off.op = CompactSequenceOp::NoteOff;
+    off.milliseconds = 40.0;
+    off.channel = 1;
+    // SetSample 0x71, NoteOn 0x49, wait 0x94, PitchSet 0x61, wait, NoteOff 0x41.
+    const std::vector<std::uint8_t> expected = {
+        0x71, 0x49, 0x94, 0x61, 0x94, 0x41, 0x00};
+    const auto image = encodeMain({noteAt(0, 1, 90, 40), slide, off});
+    CHECK(sequenceOps(image) == expected);
+}
+
+TEST_CASE("Notes at one volume leave the S-DSP volume registers unchanged",
+          "[tracker][endtoend][sequence]") {
+    Pattern pattern = makePattern(8, 1);
+    for (int row = 0; row < 8; row += 2) {
+        cellAt(pattern, 1, row, 0) = noteCell(60);
+    }
+    const SongIR song = songFromModule(makeModule(ir::SourceFormat::It, 1, {pattern}, {0}));
+    const midi2spc::CompilationResult result =
+        midi2spc::Compiler().compile(song, OptimizerConfig{});
+    REQUIRE(result.canExportSpc);
+
+    // Runs the image one millisecond at a time. Each voice's volume must not
+    // change while it sounds: the notes after the first send NoteOnSameVol.
+    SNES_SPC* emulator = spc_new();
+    REQUIRE(emulator != nullptr);
+    REQUIRE(spc_load_spc(
+        emulator,
+        result.spc.data.data(),
+        static_cast<long>(result.spc.data.size())
+    ) == nullptr);
+    spc_clear_echo(emulator);
+    constexpr std::size_t dspOffset = 0x10100;
+    std::vector<std::uint8_t> state(kSpcSize);
+    std::vector<short> pcm(msToIndex(1));
+    std::array<std::uint8_t, 8> previousEnvx{};
+    std::array<int, 8> lastLeft{};
+    std::array<int, 8> lastRight{};
+    lastLeft.fill(-1);
+    lastRight.fill(-1);
+    int onsets = 0;
+    bool volumeChanged = false;
+    bool silentNote = false;
+    for (int millisecond = 0; millisecond < 2000; ++millisecond) {
+        spc_play(emulator, static_cast<int>(pcm.size()), pcm.data());
+        spc_save_spc(emulator, state.data());
+        for (std::size_t voice = 0; voice < 8; ++voice) {
+            const std::size_t base = dspOffset + voice * 0x10;
+            const std::uint8_t envx = state[base + 0x08];
+            if (previousEnvx[voice] == 0 && envx != 0) {
+                ++onsets;
+            }
+            if (envx != 0) {
+                const int left = state[base];
+                const int right = state[base + 1];
+                silentNote = silentNote || (left == 0 && right == 0);
+                if (lastLeft[voice] >= 0 &&
+                    (left != lastLeft[voice] || right != lastRight[voice])) {
+                    volumeChanged = true;
+                }
+                lastLeft[voice] = left;
+                lastRight[voice] = right;
+            }
+            previousEnvx[voice] = envx;
+        }
+    }
+    spc_delete(emulator);
+
+    CHECK(onsets >= 2);
+    CHECK_FALSE(volumeChanged);
+    CHECK_FALSE(silentNote);
 }

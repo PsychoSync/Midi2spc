@@ -337,15 +337,17 @@ TEST_CASE(
 ) {
     midi2spc::SongIR song;
     song.ticks_per_quarter_note = 480;
-    song.duration_ticks = 6'000 * 240;
+    song.duration_ticks = 14'000 * 240;
     song.tempo_events.push_back({0, 120.0});
     song.tracks.push_back({
         0,
         "Long Sequence",
         {}
     });
+    // Raw notes cost about 5 bytes now, so the song needs about 14,000 of them
+    // to overflow 64 KB and split.
     for (int index = 0;
-         index < 6'000;
+         index < 14'000;
          ++index) {
         song.tracks[0].notes.push_back({
             static_cast<std::int64_t>(

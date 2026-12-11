@@ -160,6 +160,8 @@ private:
 //   $1C      Release ADSR1 scratch (free; must not be $18)
 //   $1D/$1E  Wait: milliseconds remaining, timer ticks being consumed
 //   $1F      EON shadow (echo send per voice)
+//   $20      family opcode being run
+//   $21      family volume flag: 1 keeps the channel's current volume
 //   $E0-$E3  vibrato scratch: magnitude, offset, pitch low/high (and direction)
 //   $E4      vibrato divider: batches of ticks until the next update
 //   $40-$7F  per channel, 8 bytes at channel * 8 (X): +0 vibrato active,
@@ -229,14 +231,44 @@ std::vector<std::uint8_t> assembleInterpreter(
     a.bytes({0x8F, 0x00, 0x18});    // NON shadow = 0
     a.jump(0x5F, "loop");           // JMP loop
 
-    // Dispatch: fetch opcode, index the handler table by 2 * opcode.
+    // Dispatch. A set high bit is a short wait, 0x40 and up are channel
+    // families, and the rest index the handler table by 2 * opcode. MOV sets
+    // the sign flag before INCW changes it, so BMI tests the opcode itself.
     a.label("loop");
     a.bytes({0x8D, 0x00});          // MOV Y,#0
     a.bytes({0xF7, 0x10});          // MOV A,[$10]+Y
+    a.branch(0x30, "shortWait");    // BMI shortWait
     a.bytes({0x3A, 0x10});          // INCW $10
+    a.bytes({0x68, 0x40});          // CMP A,#$40
+    a.branch(0xB0, "family");       // BCS family
+    a.bytes({0x68, 0x0D});          // CMP A,#13
+    a.branch(0xB0, "invalid");      // BCS invalid
     a.bytes({0x1C});                // ASL A
     a.bytes({0x5D});                // MOV X,A
     a.jump(0x1F, "table");          // JMP [table+X]
+    a.label("invalid");
+    a.jump(0x5F, "end");            // JMP end: unknown opcode stops playback
+
+    // Short wait: the low seven bits are the milliseconds.
+    a.label("shortWait");
+    a.bytes({0x3A, 0x10});          // INCW $10
+    a.bytes({0x28, 0x7F});          // AND A,#$7F
+    a.bytes({0xC4, 0x1D});          // MOV $1D,A (ms remaining)
+    a.jump(0x5F, "waitTick");       // JMP waitTick
+
+    // Channel family: $20 keeps the opcode, $15 becomes the channel base, and
+    // X indexes the family table by kind.
+    a.label("family");
+    a.bytes({0xC4, 0x20});          // MOV $20,A
+    a.bytes({0x5C, 0x5C, 0x5C});    // LSR A x3: kind
+    a.bytes({0x28, 0x07});          // AND A,#7
+    a.bytes({0x1C});                // ASL A
+    a.bytes({0x5D});                // MOV X,A
+    a.bytes({0xE4, 0x20});          // MOV A,$20
+    a.bytes({0x28, 0x07});          // AND A,#7: channel
+    a.bytes({0x1C, 0x1C, 0x1C, 0x1C});  // ASL A x4: channel * 16
+    a.bytes({0xC4, 0x15});          // MOV $15,A
+    a.jump(0x1F, "familyTable");    // JMP [familyTable+X]
 
     // fetch: A = next sequence byte, pointer advanced.
     a.label("fetch");
@@ -277,32 +309,37 @@ std::vector<std::uint8_t> assembleInterpreter(
     a.label("waitDone");
     a.jump(0x5F, "loop");
 
-    // DspWrite reg, value.
-    a.label("dspw");
-    a.jump(0x3F, "fetch");
-    a.bytes({0xC4, 0xF2});          // MOV $F2,A
-    a.jump(0x3F, "fetch");
-    a.bytes({0xC4, 0xF3});          // MOV $F3,A
-    a.jump(0x5F, "loop");
-
-    // NoteOn base, pitchLo, pitchHi, volumeLeft, volumeRight. The channel mask
-    // comes from the base. NoteOnMono has one volume byte, used for both channels.
-    a.label("note");
-    fetchTo(a, 0x15);
-    channelMask(a);
+    // Family kind 1, NoteOn: pitch, left and right volume. The channel base
+    // is set by the dispatcher.
+    a.label("fNote");
     fetchTo(a, 0x13);
     fetchTo(a, 0x14);
     fetchTo(a, 0x17);
     fetchTo(a, 0x19);
-    a.jump(0x5F, "noteset");
-    a.label("notemono");
-    fetchTo(a, 0x15);
     channelMask(a);
+    a.bytes({0x8F, 0x00, 0x21});    // $21 = 0: write the volume
+    a.jump(0x5F, "noteset");
+
+    // Kind 2, NoteOnMono: one volume byte for both channels.
+    a.label("fNoteMono");
     fetchTo(a, 0x13);
     fetchTo(a, 0x14);
     fetchTo(a, 0x17);
     a.bytes({0xE4, 0x17});          // MOV A,volume
     a.bytes({0xC4, 0x19});          // MOV $19,A (right volume)
+    channelMask(a);
+    a.bytes({0x8F, 0x00, 0x21});    // $21 = 0: write the volume
+    a.jump(0x5F, "noteset");
+
+    // Kind 3, NoteOnSameVol: the volume registers already hold the channel's
+    // volume, so the note writes only pitch and key-on.
+    a.label("fNoteSameVol");
+    fetchTo(a, 0x13);
+    fetchTo(a, 0x14);
+    channelMask(a);
+    a.bytes({0x8F, 0x01, 0x21});    // $21 = 1: keep the volume
+    a.jump(0x5F, "noteset");
+
     a.label("noteset");
     a.bytes({0xE4, 0x16});          // MOV A,mask
     a.bytes({0x48, 0xFF});          // EOR A,#$FF
@@ -318,16 +355,35 @@ std::vector<std::uint8_t> assembleInterpreter(
     }
     dspFromBase(a, 2, 0x13);        // pitch low
     dspFromBase(a, 3, 0x14);        // pitch high
+    a.bytes({0xE4, 0x21});          // MOV A,$21 (keep the volume?)
+    a.branch(0xD0, "noteKon");      // BNE noteKon
     dspFromBase(a, 0, 0x17);        // left volume
     dspFromBase(a, 1, 0x19);        // right volume
+    a.label("noteKon");
     a.bytes({0x8F, 0x4C, 0xF2});    // MOV $F2,#$4C (KON)
     a.bytes({0xE4, 0x16});          // MOV A,mask
     a.bytes({0xC4, 0xF3});          // MOV $F3,A
     a.jump(0x5F, "loop");
 
-    // NoteOff mask.
-    a.label("noff");
-    fetchTo(a, 0x16);
+    // Family kind 4, PitchSet: writes the channel's pitch registers.
+    a.label("fPitch");
+    fetchTo(a, 0x13);
+    fetchTo(a, 0x14);
+    dspFromBase(a, 2, 0x13);
+    dspFromBase(a, 3, 0x14);
+    a.jump(0x5F, "loop");
+
+    // Kind 5, VolumeSet: writes the channel's left and right volume.
+    a.label("fVolume");
+    fetchTo(a, 0x17);
+    fetchTo(a, 0x19);
+    dspFromBase(a, 0, 0x17);
+    dspFromBase(a, 1, 0x19);
+    a.jump(0x5F, "loop");
+
+    // Kind 0, NoteOff: key off the channel.
+    a.label("fNoff");
+    channelMask(a);
     a.bytes({0xE4, 0x12});          // MOV A,$12
     a.bytes({0x04, 0x16});          // OR A,mask
     a.bytes({0xC4, 0x12});          // MOV $12,A
@@ -335,10 +391,9 @@ std::vector<std::uint8_t> assembleInterpreter(
     a.bytes({0xC4, 0xF3});          // MOV $F3,A
     a.jump(0x5F, "loop");
 
-    // Release base, gain: leave key-on, switch to GAIN mode (ADSR disabled)
+    // Kind 7, Release: leave key-on, switch to GAIN mode (ADSR disabled)
     // so the level decays exponentially at the rate in gain.
-    a.label("release");
-    fetchTo(a, 0x15);
+    a.label("fRelease");
     fetchTo(a, 0x17);
     // Scratch is $1C, not $18: $18 is the NON shadow, and clobbering it
     // turns off hardware noise on every voice.
@@ -399,10 +454,9 @@ std::vector<std::uint8_t> assembleInterpreter(
     a.bytes({0xC4, 0xF3});          // MOV $F3,A
     a.jump(0x5F, "loop");
 
-    // SetSample base, index: loads SRCN, ADSR1, ADSR2 and GAIN from the sample
-    // table at index * 4, and clears the channel's noise bit.
-    a.label("setsample");
-    fetchTo(a, 0x15);
+    // Kind 6, SetSample: the index is the only operand; the dispatcher set the
+    // channel base.
+    a.label("fSample");
     fetchTo(a, 0x13);
     a.bytes({0x8F, 0x00, 0x14});    // $14 = 0
     const int shifts = parameters.extendedSamples ? 3 : 2;
@@ -562,12 +616,20 @@ std::vector<std::uint8_t> assembleInterpreter(
         a.bytes({0x6F});                // RET
     }
 
-    // Dispatch table indexed by 2 * opcode.
+    // Single-operation dispatch table indexed by 2 * opcode. Opcodes without a
+    // handler stop playback.
     a.label("table");
     for (const char* handler : {
-             "end", "wait", "dspw", "note", "noff",
-             "call", "ret", "patch", "setvoice", "release",
-             "notemono", "setsample", "jump"}) {
+             "end", "wait", "end", "end", "end",
+             "call", "ret", "patch", "setvoice", "end",
+             "end", "end", "jump"}) {
+        a.address(handler);
+    }
+    // Family table indexed by 2 * kind.
+    a.label("familyTable");
+    for (const char* handler : {
+             "fNoff", "fNote", "fNoteMono", "fNoteSameVol",
+             "fPitch", "fVolume", "fSample", "fRelease"}) {
         a.address(handler);
     }
 
@@ -633,6 +695,18 @@ struct PitchPatch {
     double semitones = 0.0;
 };
 
+// Appends a wait of 1..255 milliseconds: one byte for 1..127, two for longer.
+void appendWait(std::vector<std::uint8_t>& out, std::int64_t milliseconds) {
+    if (milliseconds <= 127) {
+        out.push_back(static_cast<std::uint8_t>(
+            SpcOp::ShortWait | milliseconds
+        ));
+        return;
+    }
+    out.push_back(SpcOp::Wait);
+    out.push_back(static_cast<std::uint8_t>(milliseconds));
+}
+
 // Encodes events into one contiguous stream. The clock is the interpreter's
 // elapsed time, so waits account for what has already been emitted.
 class StreamWriter {
@@ -652,15 +726,17 @@ public:
         while (remaining > 0) {
             const std::int64_t chunk =
                 std::min<std::int64_t>(255, remaining);
-            bytes.push_back(SpcOp::Wait);
-            bytes.push_back(static_cast<std::uint8_t>(chunk));
+            appendWait(bytes, chunk);
             remaining -= chunk;
         }
         clock = std::max(clock, milliseconds);
     }
 
+    // The driver's registers are no longer known at a subroutine boundary or
+    // a loop target, so the next note or volume write is sent in full.
     void forget() {
         voiceSample_.fill(-1);
+        volume_.fill(ChannelVolume{});
     }
 
     void event(
@@ -672,43 +748,38 @@ public:
             kTieBias
         ));
         const int channel = std::clamp(event.channel, 0, 7);
-        const auto base =
-            static_cast<std::uint8_t>(channel * 0x10);
-        const auto mask =
-            static_cast<std::uint8_t>(1 << channel);
 
         switch (event.op) {
             case CompactSequenceOp::NoteOff:
                 if (event.value != 0) {
                     // value is the GAIN code for the release decay. The
-                    // voice's ADSR must be restored by its next SetVoice.
+                    // voice's ADSR must be restored by its next SetSample.
                     bytes.insert(
                         bytes.end(),
                         {
-                            SpcOp::Release,
-                            base,
+                            SpcOp::family(SpcOp::Kind::Release, channel),
                             static_cast<std::uint8_t>(event.value & 0xFF)
                         }
                     );
-                    voiceSample_[std::clamp(event.channel, 0, 7)] = -1;
+                    voiceSample_[channel] = -1;
                     return;
                 }
-                bytes.insert(bytes.end(), {SpcOp::NoteOff, mask});
+                bytes.push_back(SpcOp::family(SpcOp::Kind::NoteOff, channel));
                 return;
             case CompactSequenceOp::Controller:
-                writeController(event, base);
+                writeController(event, channel);
                 return;
             case CompactSequenceOp::PitchSlide:
                 writePitch(
                     event,
-                    base,
+                    channel,
                     static_cast<double>(event.value) / 256.0 +
                         event.transpose,
                     true
                 );
                 return;
             case CompactSequenceOp::NoteOn:
-                writeNoteOn(event, base, mask);
+                writeNoteOn(event, channel);
                 return;
             case CompactSequenceOp::Wait:
             case CompactSequenceOp::Transpose:
@@ -758,7 +829,7 @@ private:
 
     void writePitch(
         const CompactSequenceEvent& event,
-        std::uint8_t base,
+        int channel,
         double semitones,
         bool slide
     ) {
@@ -768,17 +839,15 @@ private:
             semitones,
             slide
         );
-        const auto low = static_cast<std::uint8_t>(word & 0xFF);
-        const auto high = static_cast<std::uint8_t>(word >> 8);
         bytes.insert(
             bytes.end(),
-            {SpcOp::DspWrite, static_cast<std::uint8_t>(base + 2), low}
+            {
+                SpcOp::family(SpcOp::Kind::PitchSet, channel),
+                static_cast<std::uint8_t>(word & 0xFF),
+                static_cast<std::uint8_t>(word >> 8)
+            }
         );
-        const std::size_t lowOffset = bytes.size() - 1;
-        bytes.insert(
-            bytes.end(),
-            {SpcOp::DspWrite, static_cast<std::uint8_t>(base + 3), high}
-        );
+        const std::size_t lowOffset = bytes.size() - 2;
         const std::size_t highOffset = bytes.size() - 1;
         patches.push_back({
             lowOffset,
@@ -792,45 +861,48 @@ private:
 
     void writeController(
         const CompactSequenceEvent& event,
-        std::uint8_t base
+        int channel
     ) {
         if (event.controller == kTrackerStereoController) {
-            // Left and right volume registers, as a note start writes them.
-            bytes.insert(bytes.end(), {
-                SpcOp::DspWrite, base,
-                static_cast<std::uint8_t>(std::clamp(event.velocityLeft, 0, 127)),
-                SpcOp::DspWrite, static_cast<std::uint8_t>(base + 1),
-                static_cast<std::uint8_t>(std::clamp(event.velocityRight, 0, 127))
-            });
+            writeVolume(
+                channel,
+                std::clamp(event.velocityLeft, 0, 127),
+                std::clamp(event.velocityRight, 0, 127)
+            );
             return;
         }
-        const auto value = static_cast<std::uint8_t>(
-            std::clamp(event.value, 0, 127)
-        );
+        const int value = std::clamp(event.value, 0, 127);
         if (event.controller == 7) {
-            bytes.insert(bytes.end(), {
-                SpcOp::DspWrite, base, value,
-                SpcOp::DspWrite, static_cast<std::uint8_t>(base + 1), value
-            });
+            writeVolume(channel, value, value);
         } else if (event.controller == 10) {
-            bytes.insert(bytes.end(), {
-                SpcOp::DspWrite, base, value,
-                SpcOp::DspWrite,
-                static_cast<std::uint8_t>(base + 1),
-                static_cast<std::uint8_t>(127 - value)
-            });
+            writeVolume(channel, value, 127 - value);
         }
+    }
+
+    // Sends the channel's volume unless the registers already hold it.
+    void writeVolume(int channel, int left, int right) {
+        ChannelVolume& known = volume_[static_cast<std::size_t>(channel)];
+        if (known.known && known.left == left && known.right == right) {
+            return;
+        }
+        bytes.insert(bytes.end(), {
+            SpcOp::family(SpcOp::Kind::VolumeSet, channel),
+            static_cast<std::uint8_t>(left),
+            static_cast<std::uint8_t>(right)
+        });
+        known = ChannelVolume{true, left, right};
     }
 
     void writeNoteOn(
         const CompactSequenceEvent& event,
-        std::uint8_t base,
-        std::uint8_t mask
+        int channel
     ) {
+        const auto base = static_cast<std::uint8_t>(channel * 0x10);
+        const auto mask = static_cast<std::uint8_t>(1 << channel);
         const int index = static_cast<int>(event.sampleIndex);
         const EncoderSample* found = sample(index);
-        if (voiceSample_[std::clamp(event.channel, 0, 7)] != index) {
-            voiceSample_[std::clamp(event.channel, 0, 7)] = index;
+        if (voiceSample_[static_cast<std::size_t>(channel)] != index) {
+            voiceSample_[static_cast<std::size_t>(channel)] = index;
             const int srcn = found != nullptr ? found->srcn : index;
             const bool noise = found != nullptr && found->hardwareNoise;
             // Samples in the driver's table load with 3 bytes. Estimates have
@@ -840,8 +912,7 @@ private:
                 (found != nullptr && !noise && index < 256);
             if (inTable) {
                 bytes.insert(bytes.end(), {
-                    SpcOp::SetSample,
-                    base,
+                    SpcOp::family(SpcOp::Kind::SetSample, channel),
                     static_cast<std::uint8_t>(index)
                 });
             } else {
@@ -877,18 +948,29 @@ private:
             ? std::clamp(event.velocityRight, 0, 127)
             : velocity;
         const bool mono = left == right;
-        // The channel mask comes from the base, so note-on doesn't repeat it.
-        bytes.insert(bytes.end(), {
-            mono ? SpcOp::NoteOnMono : SpcOp::NoteOn,
-            base
-        });
+        // The volume registers keep the channel's last volume, so a note at
+        // that volume sends no volume bytes.
+        const ChannelVolume known = volume_[static_cast<std::size_t>(channel)];
+        const bool sameVolume =
+            known.known && known.left == left && known.right == right;
+        if (sameVolume) {
+            bytes.push_back(SpcOp::family(SpcOp::Kind::NoteOnSameVol, channel));
+        } else if (mono) {
+            bytes.push_back(SpcOp::family(SpcOp::Kind::NoteOnMono, channel));
+        } else {
+            bytes.push_back(SpcOp::family(SpcOp::Kind::NoteOn, channel));
+        }
         const std::size_t lowOffset = bytes.size();
         bytes.push_back(static_cast<std::uint8_t>(word & 0xFF));
         const std::size_t highOffset = bytes.size();
         bytes.push_back(static_cast<std::uint8_t>(word >> 8));
-        bytes.push_back(static_cast<std::uint8_t>(left));
-        if (!mono) {
-            bytes.push_back(static_cast<std::uint8_t>(right));
+        if (!sameVolume) {
+            bytes.push_back(static_cast<std::uint8_t>(left));
+            if (!mono) {
+                bytes.push_back(static_cast<std::uint8_t>(right));
+            }
+            volume_[static_cast<std::size_t>(channel)] =
+                ChannelVolume{true, left, right};
         }
         patches.push_back({
             lowOffset,
@@ -901,8 +983,15 @@ private:
         ++noteOns;
     }
 
+    // What the channel's volume registers hold, when known.
+    struct ChannelVolume {
+        bool known = false;
+        int left = 0;
+        int right = 0;
+    };
     const std::vector<EncoderSample>* samples_;
     std::array<int, 8> voiceSample_{};
+    std::array<ChannelVolume, 8> volume_{};
 };
 
 // Writes one routine as a block that ends with Return, timed so that its
@@ -1096,8 +1185,7 @@ SpcDriverImage encodeSpcDriver(
             loopTargetMilliseconds - loopStartMilliseconds;
         while (pending > 0) {
             const std::int64_t chunk = std::min<std::int64_t>(255, pending);
-            main.bytes.push_back(SpcOp::Wait);
-            main.bytes.push_back(static_cast<std::uint8_t>(chunk));
+            appendWait(main.bytes, chunk);
             pending -= chunk;
         }
         const auto target = static_cast<std::uint16_t>(

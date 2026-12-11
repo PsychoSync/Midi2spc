@@ -13,28 +13,49 @@ namespace midi2spc {
 
 // Sequence opcodes read by the SPC700 interpreter. Operands follow each
 // opcode in the order listed.
+//
+// Opcodes 0-12 are single operations. Opcodes 0x40-0x7F are channel families:
+// 0x40 | kind << 3 | channel, so the channel costs no operand byte. Opcodes
+// 0x80-0xFF are short waits of 1..127 milliseconds: 0x80 | ms.
 namespace SpcOp {
 constexpr std::uint8_t End = 0;       // (no operands) stop the sequence
-constexpr std::uint8_t Wait = 1;      // ms: wait 1..255 milliseconds
-constexpr std::uint8_t DspWrite = 2;  // reg, value: write one S-DSP register
-constexpr std::uint8_t NoteOn = 3;    // base, pitchLo, pitchHi, volumeLeft, volumeRight
-constexpr std::uint8_t NoteOff = 4;   // mask: key off one voice
+constexpr std::uint8_t Wait = 1;      // ms: wait 128..255 milliseconds
 constexpr std::uint8_t Call = 5;      // lo, hi: call a subroutine
 constexpr std::uint8_t Return = 6;    // (no operands) return from a subroutine
 constexpr std::uint8_t Patch = 7;     // lo, hi, value: write one ARAM byte
 // base, srcn, adsr1, adsr2, gain, clearMask, setMask: setMask is the voice bit
 // when the sample is hardware noise, and both masks update the S-DSP NON register.
 constexpr std::uint8_t SetVoice = 8;
-constexpr std::uint8_t Release = 9;   // base, gain: exponential GAIN decay instead of key-off
-// Same as NoteOn with one volume byte for both channels; used when they match.
-constexpr std::uint8_t NoteOnMono = 10;  // base, pitchLo, pitchHi, volume
-// base, index: loads the sample's SRCN, ADSR and GAIN from the driver's table
-// (8 bytes per sample), sets the channel's echo send and vibrato, and clears
-// the channel's noise bit.
-constexpr std::uint8_t SetSample = 11;
 // lo, hi: continue the sequence at an ARAM address. Used to loop a song back
 // to its loop start.
 constexpr std::uint8_t Jump = 12;
+
+constexpr std::uint8_t Family = 0x40;     // 0x40 | kind << 3 | channel
+constexpr std::uint8_t ShortWait = 0x80;  // 0x80 | ms, for 1..127 milliseconds
+
+// Family kinds. Operands follow the family opcode.
+namespace Kind {
+constexpr std::uint8_t NoteOff = 0;        // (no operands) key off the channel
+constexpr std::uint8_t NoteOn = 1;         // pitchLo, pitchHi, volumeLeft, volumeRight
+// Same as NoteOn with one volume byte for both channels; used when they match.
+constexpr std::uint8_t NoteOnMono = 2;     // pitchLo, pitchHi, volume
+// Plays with the channel's current volume, which the encoder knows is unchanged.
+constexpr std::uint8_t NoteOnSameVol = 3;  // pitchLo, pitchHi
+constexpr std::uint8_t PitchSet = 4;       // pitchLo, pitchHi: write the pitch only
+constexpr std::uint8_t VolumeSet = 5;      // volumeLeft, volumeRight
+// index: loads the sample's SRCN, ADSR and GAIN from the driver's table, sets
+// the channel's echo send and vibrato, and clears the channel's noise bit.
+constexpr std::uint8_t SetSample = 6;
+// gain: exponential GAIN decay instead of key-off. The voice's ADSR must be
+// restored by its next SetSample.
+constexpr std::uint8_t Release = 7;
+}
+
+constexpr std::uint8_t family(std::uint8_t kind, int channel) {
+    return static_cast<std::uint8_t>(
+        Family | (kind << 3) | (channel & 7)
+    );
+}
 }
 
 // Per-sample data the encoder needs to set up a voice and compute pitch.
