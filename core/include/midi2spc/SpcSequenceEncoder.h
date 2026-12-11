@@ -89,6 +89,9 @@ struct SpcDriverParameters {
     bool extendedSamples = false;
     bool perVoiceEcho = false;
     bool vibrato = false;
+    // Tracker songs: encode one stream per S-DSP voice, shared subroutines
+    // included, when that is smaller than the single-stream sequence.
+    bool perVoice = false;
     // A song that repeats: after durationMilliseconds the sequence jumps back
     // to the first event at or after startMilliseconds, so the window from
     // there repeats in step.
@@ -108,6 +111,9 @@ struct SpcDriverImage {
     std::size_t sequenceBytes = 0;
     std::size_t emittedNoteOnCount = 0;
     std::map<int, std::size_t> emittedPitchCounts;
+    // Subroutines in the sequence, and whether it is the per-voice layout.
+    std::size_t subroutineCount = 0;
+    bool perVoice = false;
 };
 
 [[nodiscard]] SpcDriverImage encodeSpcDriver(

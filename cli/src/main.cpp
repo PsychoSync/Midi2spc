@@ -47,6 +47,7 @@ struct CliOverrides {
     bool allVoices = false;
     bool noNormalize = false;
     bool barebones = false;
+    bool perVoiceSequence = false;
     bool firstLayerOnly = false;
     // Size samples without encoding them (the analysis path).
     bool deferEncode = false;
@@ -128,6 +129,9 @@ void applyCliOverrides(midi2spc::OptimizerConfig& config) {
     }
     if (cliOverrides.noNormalize) {
         config.normalizeMixPeak = false;
+    }
+    if (cliOverrides.perVoiceSequence) {
+        config.perVoiceSequences = true;
     }
     if (cliOverrides.barebones) {
         midi2spc::disableOptionalOptimizations(config);
@@ -417,6 +421,7 @@ void printConversionReport(
               << "  Sequence:         " << budget.sequence_bytecode
               << " (raw " << report.rawSequenceBytes << ", "
               << report.sequenceSubroutines << " subroutines, "
+              << (report.perVoiceSequence ? "per-voice, " : "")
               << (report.sequenceThinned ? "thinned" : "lossless") << ")\n"
               << "  Sample directory: " << budget.sample_directory << '\n'
               << "  BRR pool:         " << budget.brr_sample_pool
@@ -615,7 +620,7 @@ void printUsage(const char* program) {
            "[--no-hardware-noise] [--smart-trim <safe|balanced|aggressive>] "
            "[--auto-bundled-samples] [--procedural-fallback] "
            "[--all-voices] "
-           "[--no-normalize] [--barebones] "
+           "[--no-normalize] [--barebones] [--per-voice] "
            "[--first-layer-only] [--defer-encode] "
            "[--audit-pitch --soundfont <sf2|sf3>] "
            "[--drum-octave <midi key|all>:<octaves>] "
@@ -2573,6 +2578,8 @@ int main(int argc, char** argv) {
             cliOverrides.allVoices = true;
         } else if (argument == "--no-normalize") {
             cliOverrides.noNormalize = true;
+        } else if (argument == "--per-voice") {
+            cliOverrides.perVoiceSequence = true;
         } else if (argument == "--barebones") {
             cliOverrides.barebones = true;
         } else if (argument == "--first-layer-only") {

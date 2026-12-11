@@ -2159,6 +2159,9 @@ SpcCompilationResult SpcCompiler::compile(
         static_cast<std::uint8_t>(noiseClock);
     driverParameters.echoDefault =
         trackerSong ? 0 : (songEcho ? 0xFF : 0);
+    // Tracker songs may use one stream per voice, which the encoder keeps when
+    // it is smaller.
+    driverParameters.perVoice = trackerSong && config_.perVoiceSequences;
     if (trackerSong && score.song.loop_start_tick >= 0 &&
         score.song.loop_start_tick < score.song.duration_ticks) {
         driverParameters.loop.enabled = true;
@@ -2315,8 +2318,11 @@ SpcCompilationResult SpcCompiler::compile(
         compressedSequenceBytes;
     result.sequenceSubroutines =
         effectiveSequenceCompression
-            ? compaction.subroutineCount
+            ? (chosen.image.perVoice
+                   ? chosen.image.subroutineCount
+                   : compaction.subroutineCount)
             : 0;
+    result.perVoiceSequence = chosen.image.perVoice;
     result.sequenceLoops =
         effectiveSequenceCompression
             ? compaction.loopCount

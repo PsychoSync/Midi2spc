@@ -15,6 +15,7 @@ add_library(midi2spc_core
     src/DrumDetector.cpp
     src/SequenceCompactor.cpp
     src/SpcSequenceEncoder.cpp
+    src/PerVoiceSpcEncoder.cpp
     src/SoundFontBank.cpp
     src/SoundFontCache.cpp
     src/SampleConditioning.cpp

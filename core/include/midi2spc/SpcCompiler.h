@@ -97,6 +97,8 @@ struct SpcCompilationResult {
     std::size_t sequenceBytes = 0;
     std::size_t rawSequenceBytes = 0;
     std::size_t sequenceSubroutines = 0;
+    // True when the sequence is one stream per S-DSP voice.
+    bool perVoiceSequence = false;
     std::size_t sequenceLoops = 0;
     // True when the lossless sequence did not fit and quantization and
     // controller thinning were applied.

@@ -255,6 +255,10 @@ struct OptimizerConfig {
     std::vector<std::int8_t> drumTrackOverrides;
     std::map<int, std::string> trackSampleAssignments;
     bool enableSequenceCompression = true;
+    // Experimental: tracker songs may use one sequence stream per S-DSP voice
+    // (shared subroutines across voices). Off by default; see the per-voice
+    // encoder for the timing it still has to settle.
+    bool perVoiceSequences = false;
     int targetPpq = 48;
     bool extractSubroutines = true;
     bool enableTransposedSubroutines = true;

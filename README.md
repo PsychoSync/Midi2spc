@@ -317,6 +317,14 @@ Repetition confined to one track is not folded yet, and neither is a
 whole-song loop that is repeated verbatim without bar alignment. Those need
 per-channel sequence streams.
 
+Experimental: `--per-voice` (tracker songs) encodes one sequence stream per
+S-DSP voice, so the voice costs no opcode bytes and identical bars on different
+voices share one routine. It is off by default. The encoder keeps it only when
+it is smaller than the single stream. On the 17-module sweep it saves about 3%
+of sequence bytes, and it does not yet meet the driver's timing target (a few
+milliseconds of lag, with occasional larger steps), so the default stays on the
+single stream.
+
 ## Dense-MIDI workflow
 
 The optimizer can disable individual MIDI tracks interactively and reports

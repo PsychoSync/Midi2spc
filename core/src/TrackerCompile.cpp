@@ -151,6 +151,7 @@ TrackerConversionReport buildReport(
     report.sequenceBytes = spc.sequenceBytes;
     report.sequenceSubroutines = spc.sequenceSubroutines;
     report.sequenceThinned = spc.sequenceThinned;
+    report.perVoiceSequence = spc.perVoiceSequence;
 
     report.rawPcmBytes = final.plan.stats.rawBytes;
     report.brrBytesAtFullRate = fullRateBrr;

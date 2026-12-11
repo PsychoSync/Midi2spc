@@ -41,6 +41,8 @@ struct TrackerConversionReport {
     // The lossless sequence did not fit, so quantization and controller
     // thinning were applied.
     bool sequenceThinned = false;
+    // One stream per S-DSP voice rather than one shared stream.
+    bool perVoiceSequence = false;
 
     // Samples. Raw PCM is the used samples' 16-bit data before conditioning.
     std::size_t rawPcmBytes = 0;

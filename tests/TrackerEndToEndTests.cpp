@@ -1,5 +1,6 @@
 #include "midi2spc/Compiler.h"
 #include "midi2spc/IrLowering.h"
+#include "midi2spc/PerVoiceSpcEncoder.h"
 #include "midi2spc/SpcCompiler.h"
 #include "midi2spc/SpcSequenceEncoder.h"
 #include "midi2spc/TrackerEchoDetector.h"
@@ -1361,4 +1362,39 @@ TEST_CASE("Notes at one volume leave the S-DSP volume registers unchanged",
     CHECK(onsets >= 2);
     CHECK_FALSE(volumeChanged);
     CHECK_FALSE(silentNote);
+}
+
+TEST_CASE("Identical bars on two voices share one per-voice routine",
+          "[tracker][sequence][pervoice]") {
+    // Voices 0 and 1 play the same 500 ms bar in each of three windows: all six
+    // windows are one routine, called by both voices.
+    SequenceCompactionResult compaction;
+    for (int window = 0; window < 3; ++window) {
+        const double start = 500.0 * window;
+        SequenceBar bar;
+        bar.events = {noteAt(start, 0, 90, 40), noteAt(start, 1, 90, 40)};
+        bar.startMilliseconds = start;
+        bar.endMilliseconds = start + 500.0;
+        compaction.mainBars.push_back(bar);
+    }
+    const std::vector<midi2spc::EncoderSample> samples(1);
+    const midi2spc::SpcDriverImage image =
+        midi2spc::encodePerVoiceDriver(compaction, samples, {});
+
+    CHECK(image.perVoice);
+    CHECK(image.subroutineCount == 1);
+}
+
+TEST_CASE("Tracker songs keep the single sequence stream unless asked",
+          "[tracker][sequence][pervoice]") {
+    Pattern pattern = makePattern(8, 2);
+    cellAt(pattern, 2, 0, 0) = noteCell(60);
+    cellAt(pattern, 2, 0, 1) = noteCell(64);
+    const SongIR song = songFromModule(
+        makeModule(ir::SourceFormat::It, 2, {pattern}, {0})
+    );
+    const midi2spc::CompilationResult result =
+        midi2spc::Compiler().compile(song, OptimizerConfig{});
+
+    CHECK_FALSE(result.spc.perVoiceSequence);
 }
