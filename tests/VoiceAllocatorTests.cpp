@@ -203,6 +203,42 @@ TEST_CASE("A tracker note takes a quiet channel over one still ringing out",
     CHECK(second->channel != first->channel);
 }
 
+TEST_CASE("A tracker note keeps off a channel whose fade tail is still ringing",
+          "[voice][tracker][tails]") {
+    // A fade of release_gain 8 per tick falls from full to 1/256 in 32 ticks:
+    // 640 ms at 20 ms per tick. The channel is released at tick 24 and still
+    // rings at tick 39, 300 ms later, when the fixed 250 ms window had already
+    // called it quiet. The second channel's plain key-off ended at tick 10.
+    midi2spc::SongIR song = trackerSongForAllocation(2);
+    song.duration_ticks = 64;
+    midi2spc::Note fading;
+    fading.start_tick = 0;
+    fading.duration_ticks = 24;
+    fading.pitch = 60;
+    fading.velocity = 100;
+    fading.channel = 0;
+    fading.release_gain = 8;
+    song.tracks[0].notes.push_back(fading);
+    song.tracks[1].notes.push_back({0, 10, 62, 100, 1});
+    song.tracks[0].notes.push_back({39, 24, 64, 100, 0});
+
+    const midi2spc::VoiceAllocationResult result =
+        midi2spc::VoiceAllocator(midi2spc::OptimizerConfig{}).allocate(song);
+    const auto first = std::find_if(
+        result.allocations.begin(),
+        result.allocations.end(),
+        [](const midi2spc::AllocatedVoice& voice) { return voice.pitch == 60; }
+    );
+    const auto later = std::find_if(
+        result.allocations.begin(),
+        result.allocations.end(),
+        [](const midi2spc::AllocatedVoice& voice) { return voice.pitch == 64; }
+    );
+    REQUIRE(first != result.allocations.end());
+    REQUIRE(later != result.allocations.end());
+    CHECK(later->channel != first->channel);
+}
+
 TEST_CASE("A tracker note reusing a just-released channel waits out the key-off",
           "[voice][tracker][reuse]") {
     // Eight notes end at tick 24 on eight channels. The ninth note starts at

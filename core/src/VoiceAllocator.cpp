@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <map>
@@ -100,9 +101,12 @@ constexpr double kOneShotAttackMilliseconds = 60.0;
 // key-off has finished its release. KON restarts the envelope, so starting
 // earlier cuts the old sound in one step.
 constexpr double kTrackerReuseGapMilliseconds = 8.0;
-// A channel released this recently is still ringing out. Tracker notes take
-// a quieter free channel first when one exists.
-constexpr double kTrackerTailMilliseconds = 250.0;
+// A channel is still ringing out for as long as its last note's release
+// lasts, up to this cap. Tracker notes take a quieter free channel first when
+// one exists.
+constexpr double kTrackerTailCapMilliseconds = 1'000.0;
+// A fade of release_gain per tick falls from full to 1/256 in 256 / gain ticks.
+constexpr double kReleaseLevelSteps = 256.0;
 
 // Milliseconds from the song's start to `tick`, using the tempo events.
 double trackerMilliseconds(const SongIR& song, std::int64_t tick) {
@@ -130,6 +134,26 @@ double trackerMilliseconds(const SongIR& song, std::int64_t tick) {
                         60'000.0 / (bpm * ticksPerQuarter);
     }
     return milliseconds;
+}
+
+// Milliseconds a released note keeps sounding after `released`: its NNA fade
+// or envelope decay, capped at kTrackerTailCapMilliseconds.
+double trackerTailMilliseconds(
+    const SongIR& song,
+    const Note& note,
+    std::int64_t released
+) {
+    double ticks = note.release_ticks;
+    if (note.release_gain > 0) {
+        ticks = kReleaseLevelSteps / note.release_gain;
+    }
+    if (ticks <= 0.0) {
+        return 0.0;
+    }
+    const auto endTick = released + static_cast<std::int64_t>(std::ceil(ticks));
+    const double length = trackerMilliseconds(song, endTick) -
+                          trackerMilliseconds(song, released);
+    return std::min(length, kTrackerTailCapMilliseconds);
 }
 
 // Victim for a tracker song. An NNA tail goes first, oldest first. Otherwise
@@ -386,6 +410,8 @@ VoiceAllocationResult VoiceAllocator::allocate(
     // Tracker songs: whether a voice's last release carries a tail (a fade or
     // envelope decay). A plain key-off is silent within milliseconds.
     std::array<bool, 8> releasedWithTail{};
+    // Tracker songs: how long that tail sounds after release, in milliseconds.
+    std::array<double, 8> releasedTailMilliseconds{};
     // Tracker songs: each pattern channel has a home voice, ranked by its note
     // count (busiest first, voice 0 upward). A repeated pattern then plays on
     // the same voices every time, so its bars match and fold into a subroutine.
@@ -479,7 +505,7 @@ VoiceAllocationResult VoiceAllocator::allocate(
                 }
                 return nowMilliseconds -
                            trackerMilliseconds(source, released) >=
-                       kTrackerTailMilliseconds;
+                       releasedTailMilliseconds[static_cast<std::size_t>(index)];
             };
             const auto free = [&](int index) {
                 return !channelUsed[static_cast<std::size_t>(index)];
@@ -597,6 +623,14 @@ VoiceAllocationResult VoiceAllocator::allocate(
                         releasedWithTail[std::clamp(voice.note.channel, 0, 7)] =
                             voice.note.release_gain > 0 ||
                             voice.note.release_ticks > 0.0;
+                        releasedTailMilliseconds[std::clamp(voice.note.channel, 0, 7)] =
+                            trackerSong
+                                ? trackerTailMilliseconds(
+                                      source,
+                                      voice.note,
+                                      voice.effectiveEnd
+                                  )
+                                : 0.0;
                         return true;
                     }
                     return false;
