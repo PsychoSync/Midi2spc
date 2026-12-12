@@ -19,9 +19,12 @@ struct SamplePipelineOptions {
     int maxStoredRate = 32'000;
     // Largest-first budget, in BRR bytes. When above zero, each entry is stored
     // at no more than the rate whose BRR size is this, so the largest entries
-    // lose rate first and small ones (drums, plucks) keep theirs. No entry goes
-    // below minBudgetRate. Zero leaves one rate cap for every entry.
+    // lose rate first and small ones (drums, plucks) keep theirs. Zero leaves
+    // one rate cap for every entry.
     std::size_t brrByteLevel = 0;
+    // The lowest stored rate, for the budget and for band limiting. Entries
+    // are never downsampled below it, except where the S-DSP pitch ceiling
+    // forces a lower rate.
     int minBudgetRate = 8'000;
 };
 

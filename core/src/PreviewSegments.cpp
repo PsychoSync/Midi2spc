@@ -143,16 +143,19 @@ bool renderPiece(
         return true;
     }
 
-    // Tracker pieces first try their own samples at a lower rate. Only their
-    // referenced samples count, so a piece that plays few samples keeps its
-    // quality.
+    // Tracker pieces first try their own samples at a lower rate, down to the
+    // configured floor. Only their referenced samples count, so a piece that
+    // plays few samples keeps its quality. Off never lowers a rate; the piece
+    // is split instead, and placeholder BRR is the last resort.
+    const int floorHz = trackerSampleFloorHz(builder.source.trackerSampleDownsampling);
     if (slice.source_format != ir::SourceFormat::Midi &&
+        floorHz < 32'000 &&
         referencedEmbeddedBrrBytes(slice) > builder.budget.embeddedBrrBytes) {
         SongIR fitted = slice;
         fitEmbeddedSamplesToBudget(
             fitted,
             builder.budget.embeddedBrrBytes,
-            builder.budget.minStoredRate
+            floorHz
         );
         const CompilationResult lowered =
             Compiler(builder.bank).compile(fitted, config, metadata);

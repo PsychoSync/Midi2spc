@@ -729,11 +729,13 @@ TEST_CASE("A pitch sweep thins to a step per tick, never to held steps",
     CHECK(kept.back() == 39 * 205);
 }
 
-TEST_CASE("An oversized sample set fits ARAM by lowering its stored rate", "[tracker][fit]") {
+namespace {
+
+// Four 40000-frame loops at 32 kHz, one per channel: 90 KB of BRR at full rate.
+TrackerModule fourLoopModule() {
     Pattern pattern = makePattern(2, 4);
     TrackerModule module =
         makeModule(ir::SourceFormat::It, 4, {pattern}, {0});
-    // Four 32 kHz loops of 40000 frames: 90 KB of BRR at full rate.
     const ir::Instrument base = module.song.instruments.front();
     const ir::Sample templateSample = module.song.samples.front();
     for (int index = 0; index < 4; ++index) {
@@ -762,7 +764,34 @@ TEST_CASE("An oversized sample set fits ARAM by lowering its stored rate", "[tra
         cell.instrument = static_cast<std::uint8_t>(channel + 1);
         cellAt(module.patterns[0], 4, 0, channel) = cell;
     }
+    return module;
+}
 
+// One 600000-frame loop at 32 kHz, played once: 337 KB of BRR at full rate,
+// about 84 KB at 8 kHz and about 42 KB at 4 kHz.
+TrackerModule longLoopModule() {
+    Pattern pattern = makePattern(2, 1);
+    cellAt(pattern, 1, 0, 0) = noteCell(60);
+    TrackerModule module =
+        makeModule(ir::SourceFormat::It, 1, {pattern}, {0});
+    ir::Sample& sample = module.song.samples.front();
+    sample.pcm.resize(600'000);
+    for (std::size_t frame = 0; frame < sample.pcm.size(); ++frame) {
+        sample.pcm[frame] = static_cast<std::int16_t>(
+            8000.0 * std::sin(2.0 * kPi * static_cast<double>(frame) / 97.0)
+        );
+    }
+    sample.c5Speed = 32'000.0;
+    sample.loop = ir::LoopMode::Forward;
+    sample.loopStart = 0;
+    sample.loopEnd = 600'000;
+    return module;
+}
+
+} // namespace
+
+TEST_CASE("An oversized sample set fits ARAM by lowering its stored rate", "[tracker][fit]") {
+    const TrackerModule module = fourLoopModule();
     const midi2spc::TrackerCompileResult converted =
         midi2spc::compileTrackerModule(module, OptimizerConfig{});
     CHECK(converted.report.brrBytesAtFullRate > AramBudget::capacity);
@@ -778,6 +807,66 @@ TEST_CASE("An oversized sample set fits ARAM by lowering its stored rate", "[tra
         }
     }
     requireValidSpc(converted.compilation.spc.data);
+}
+
+TEST_CASE("Balanced downsampling stores no tracker sample below 8 kHz",
+          "[tracker][fit]") {
+    const midi2spc::TrackerCompileResult converted =
+        midi2spc::compileTrackerModule(fourLoopModule(), OptimizerConfig{});
+    REQUIRE(converted.report.sampleRateReduced);
+    CHECK(converted.compilation.canExportSpc);
+    CHECK(converted.report.sampleRateCap >= 8'000);
+    for (const midi2spc::EmbeddedSample& entry : converted.song.embedded_samples) {
+        CHECK(entry.sampleRate >= 8'000);
+    }
+}
+
+TEST_CASE("Off keeps every tracker sample at full rate and reports the overflow",
+          "[tracker][fit]") {
+    OptimizerConfig config;
+    config.trackerSampleDownsampling = midi2spc::TrackerSampleDownsampling::Off;
+    const midi2spc::TrackerCompileResult converted =
+        midi2spc::compileTrackerModule(fourLoopModule(), config);
+    CHECK_FALSE(converted.report.sampleRateReduced);
+    CHECK(converted.report.fitAttempts == 1);
+    CHECK_FALSE(converted.compilation.canExportSpc);
+    CHECK(converted.report.budget.used() > AramBudget::capacity);
+    for (const midi2spc::EmbeddedSample& entry : converted.song.embedded_samples) {
+        CHECK(entry.sampleRate == 32'000);
+    }
+}
+
+TEST_CASE("Maximum downsampling fits a module that overflows at 8 kHz",
+          "[tracker][fit]") {
+    const TrackerModule module = longLoopModule();
+    const midi2spc::TrackerCompileResult balanced =
+        midi2spc::compileTrackerModule(module, OptimizerConfig{});
+    CHECK_FALSE(balanced.compilation.canExportSpc);
+
+    OptimizerConfig config;
+    config.trackerSampleDownsampling = midi2spc::TrackerSampleDownsampling::Maximum;
+    const midi2spc::TrackerCompileResult maximum =
+        midi2spc::compileTrackerModule(module, config);
+    REQUIRE(maximum.compilation.canExportSpc);
+    CHECK(maximum.report.sampleRateCap < 8'000);
+    CHECK(maximum.report.sampleRateCap >= 4'000);
+    requireValidSpc(maximum.compilation.spc.data);
+}
+
+TEST_CASE("Preview segments fit their samples down to the chosen floor only",
+          "[tracker][preview]") {
+    SongIR song = songFromModule(fourLoopModule());
+    REQUIRE(midi2spc::referencedEmbeddedBrrBytes(song) > 64'000);
+    midi2spc::fitEmbeddedSamplesToBudget(song, 1, 8'000);
+    for (const Track& track : song.tracks) {
+        for (const Note& note : track.notes) {
+            const auto path = midi2spc::parseEmbeddedPath(note.bundled_sample_path);
+            if (path && path->sample >= 0) {
+                CHECK(song.embedded_samples[static_cast<std::size_t>(path->sample)]
+                          .sampleRate >= 8'000);
+            }
+        }
+    }
 }
 
 TEST_CASE("A small module keeps the full sample rate", "[tracker][fit]") {
@@ -1608,12 +1697,16 @@ TEST_CASE("Oversized tracker preview pieces lower their samples and fit ARAM",
     const SongIR song = multiSampleSong(3, 60'000);
     REQUIRE(midi2spc::referencedEmbeddedBrrBytes(song) > 64'000);
 
+    // Maximum lets the pieces lower their samples; the default 8 kHz floor
+    // would split them instead, since these samples are already near 8 kHz.
+    OptimizerConfig config;
+    config.trackerSampleDownsampling = midi2spc::TrackerSampleDownsampling::Maximum;
     const std::vector<midi2spc::PreviewSegment> segments =
         midi2spc::compilePreviewSegments(
             song,
             0,
             song.duration_ticks,
-            OptimizerConfig{},
+            config,
             std::make_shared<const midi2spc::SampleBank>()
         );
     REQUIRE(!segments.empty());
@@ -1633,6 +1726,25 @@ TEST_CASE("Oversized tracker preview pieces lower their samples and fit ARAM",
         }
     }
     CHECK(anyFitted);
+}
+
+TEST_CASE("Off never lowers a preview piece's samples; it splits instead",
+          "[tracker][preview]") {
+    const SongIR song = multiSampleSong(3, 60'000);
+    OptimizerConfig config;
+    config.trackerSampleDownsampling = midi2spc::TrackerSampleDownsampling::Off;
+    const std::vector<midi2spc::PreviewSegment> segments =
+        midi2spc::compilePreviewSegments(
+            song,
+            0,
+            song.duration_ticks,
+            config,
+            std::make_shared<const midi2spc::SampleBank>()
+        );
+    REQUIRE(!segments.empty());
+    for (const midi2spc::PreviewSegment& segment : segments) {
+        CHECK_FALSE(segment.fittedSamples);
+    }
 }
 
 TEST_CASE("A preview piece keeps only its own window of the overlapping render",

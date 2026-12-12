@@ -465,6 +465,7 @@ void appendAdaptivePreview(
     config.drumBakeDbStep = 2.5;
     config.drumBakeSampleRate = 16'000;
     config.detectEchoChannels = NO;
+    config.trackerSampleDownsampling = 2;
     config.disabledTrackEffects = @{};
     config.isolatedPartStartTick = -1;
     config.isolatedPartEndTick = -1;
@@ -932,6 +933,14 @@ void applySoundFontRow(
             static_cast<int>(effectiveOptimizerConfig.drumBakeSampleRate);
         optimizerConfigCpp.detectEchoChannels =
             effectiveOptimizerConfig.detectEchoChannels;
+        optimizerConfigCpp.trackerSampleDownsampling =
+            static_cast<midi2spc::TrackerSampleDownsampling>(
+                std::clamp<NSInteger>(
+                    effectiveOptimizerConfig.trackerSampleDownsampling,
+                    0,
+                    4
+                )
+            );
         for (NSString *trackString in
              effectiveOptimizerConfig
                  .disabledTrackEffects) {

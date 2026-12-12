@@ -169,7 +169,8 @@ Conditioned conditionGroup(
     const ir::Sample& representative,
     int sourceRate,
     double peakRatio,
-    int maxRate
+    int maxRate,
+    int minRate
 ) {
     const bool looped = hasUsableLoop(representative);
     std::vector<std::int16_t> data;
@@ -198,7 +199,7 @@ Conditioned conditionGroup(
         data = representative.pcm;
     }
 
-    int stored = requiredSampleRate(sourceRate, peakRatio, maxRate);
+    int stored = requiredSampleRate(sourceRate, peakRatio, maxRate, minRate);
     Conditioned out;
     for (int attempt = 0; attempt < 4; ++attempt) {
         out = buildEntry(data, loopStart, loopEnd, looped, sourceRate, stored);
@@ -363,7 +364,8 @@ TrackerSamplePlan buildTrackerSamplePlan(
             representative,
             sourceRate,
             peakRatio,
-            groupMaxRate
+            groupMaxRate,
+            options.minBudgetRate
         );
         const int entry = static_cast<int>(plan.entries.size());
         if (representative.loop == ir::LoopMode::PingPong &&

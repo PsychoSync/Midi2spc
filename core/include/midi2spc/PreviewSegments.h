@@ -11,15 +11,12 @@
 
 namespace midi2spc {
 
-// Limits for preview playback. A preview only has to sound like the song, so
-// it may store samples below the export's 8 kHz floor before it falls back to
-// placeholder BRR.
+// Limits for preview playback. The lowest stored rate comes from the config's
+// tracker sample downsampling, so a preview never goes below the user's floor.
 struct PreviewBudget {
     // BRR bytes the embedded samples of one piece may take before the piece is
     // split or placeholder BRR is used.
     std::size_t embeddedBrrBytes = 40'000;
-    // Lowest stored rate a preview sample may use.
-    int minStoredRate = 4'000;
 };
 
 // One compiled piece of a preview, in ticks of the source song. The piece is

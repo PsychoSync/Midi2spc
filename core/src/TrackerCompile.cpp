@@ -15,9 +15,6 @@ namespace midi2spc {
 namespace {
 
 constexpr int kFullRate = 32'000;
-// Lowest stored rate the fit uses. Below it the sample is too dull to call a
-// conversion of the song, so the fit reports the overflow instead.
-constexpr int kFloorRate = 8'000;
 constexpr std::size_t kMaxFitAttempts = 6;
 
 // What does not depend on the sample rate: the module's unrolled playback and
@@ -46,11 +43,11 @@ Prepared prepare(tracker::TrackerModule& module, const OptimizerConfig& config) 
     return prepared;
 }
 
-tracker::SamplePipelineOptions budgetOptions(std::size_t budgetLevel) {
+tracker::SamplePipelineOptions budgetOptions(std::size_t budgetLevel, int floorHz) {
     tracker::SamplePipelineOptions options;
     options.maxStoredRate = kFullRate;
     options.brrByteLevel = budgetLevel;
-    options.minBudgetRate = kFloorRate;
+    options.minBudgetRate = floorHz;
     return options;
 }
 
@@ -65,7 +62,10 @@ Compiled compileAt(
     out.plan = tracker::buildTrackerSamplePlan(
         module,
         prepared.unrolled.usage,
-        budgetOptions(budgetLevel)
+        budgetOptions(
+            budgetLevel,
+            trackerSampleFloorHz(config.trackerSampleDownsampling)
+        )
     );
     out.song = ir::toSongIR(prepared.unrolled.song, out.plan);
     out.song.echo_hint = prepared.echo.hint;
@@ -81,10 +81,11 @@ std::size_t largestFittingLevel(
     const tracker::TrackerModule& module,
     const tracker::PlayedUsage& usage,
     std::size_t target,
-    std::size_t fullRateBrr
+    std::size_t fullRateBrr,
+    int floorHz
 ) {
     const auto brrAt = [&](std::size_t level) {
-        return tracker::buildTrackerSamplePlan(module, usage, budgetOptions(level))
+        return tracker::buildTrackerSamplePlan(module, usage, budgetOptions(level, floorHz))
             .stats.brrBytes;
     };
     std::size_t low = 1;
@@ -190,10 +191,15 @@ TrackerCompileResult fitModule(
     Compiled current = compileAt(module, prepared, config, 0);
     const std::size_t fullRateBrr = current.plan.stats.brrBytes;
     std::size_t attempts = 1;
+    // Off never lowers a sample's rate to fit, so the full-rate image is the
+    // result even when it overflows, and the report says so.
+    const int floorHz = trackerSampleFloorHz(config.trackerSampleDownsampling);
+    const bool mayDownsample = floorHz < kFullRate;
 
     // Sequence, driver, echo and directory bytes do not depend on the sample
     // rate, so the BRR pool is the only part a lower rate can shrink.
-    while (!current.compilation.canExportSpc &&
+    while (mayDownsample &&
+           !current.compilation.canExportSpc &&
            attempts < kMaxFitAttempts) {
         const AramBudget& budget = current.compilation.spc.aramBudget;
         const std::size_t fixed = budget.used() - budget.brr_sample_pool;
@@ -208,7 +214,7 @@ TrackerCompileResult fitModule(
         // The first retry takes the budget that fits the pool. Later retries
         // tighten it by 5% each, until it reaches the floor.
         const std::size_t level = attempts == 1
-            ? largestFittingLevel(module, prepared.unrolled.usage, target, fullRateBrr)
+            ? largestFittingLevel(module, prepared.unrolled.usage, target, fullRateBrr, floorHz)
             : current.budgetLevel * 17 / 20;
         if (attempts > 1 && (level < 1 || level >= current.budgetLevel)) {
             break;

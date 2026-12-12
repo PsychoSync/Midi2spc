@@ -3,6 +3,7 @@
 #include "midi2spc/EmbeddedSample.h"
 #include "midi2spc/SmartTrimLevel.h"
 #include "midi2spc/SourceFormat.h"
+#include "midi2spc/TrackerSampleDownsampling.h"
 
 #include <atomic>
 #include <cstddef>
@@ -326,6 +327,10 @@ struct OptimizerConfig {
     // Tracker songs: fold a delayed, quieter copy of one channel into the
     // channel it copies, and send that channel through the S-DSP echo.
     bool detectEchoChannels = false;
+    // Tracker songs: the lowest rate a sample may be downsampled to. Balanced
+    // (8 kHz) is the default; Maximum (4 kHz) only when chosen.
+    TrackerSampleDownsampling trackerSampleDownsampling =
+        TrackerSampleDownsampling::Balanced;
     std::int64_t isolatedPartStartTick = -1;
     std::int64_t isolatedPartEndTick = -1;
 };

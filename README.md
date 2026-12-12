@@ -519,7 +519,14 @@ and volume envelopes into the same IR that MIDI uses, and the sample conditioner
 and ARAM fitter produce the SPC.
 
 - Samples are BRR-encoded at up to 32 kHz. When the module does not fit 64 KB,
-  the largest samples are downsampled first. No sample goes below 8 kHz.
+  the largest samples are downsampled first, and never below the lowest rate you
+  choose. The default is 8 kHz (Balanced). Maximum Fit (4 kHz) is opt-in only.
+  Off keeps every sample at full rate, so an oversized module is reported as
+  overflowing instead of being fitted. The S-DSP pitch ceiling still lowers a
+  sample that would play too high.
+- Previews follow the same floor: a preview piece lowers its samples only down
+  to that rate, then splits into shorter pieces, and uses placeholder BRR only
+  as a last resort.
 - Bars are cut at tracker pattern starts and every 16 rows, so repeated sections
   fold into subroutines regardless of the module's speed setting.
 - When a sample has no main loop, its IT sustain loop becomes the playback loop.
@@ -535,6 +542,10 @@ and ARAM fitter produce the SPC.
 ```
 
 - `-o` sets the output path.
+- `--tracker-min-rate <off|16000|8000|6000|4000>` sets the lowest rate a tracker
+  sample may be downsampled to (default 8000). `off` keeps full rate. `4000` is
+  the opt-in Maximum Fit floor. The app's Sample Downsampling menu sets the same
+  value.
 - `--detect-echo-channels` merges echo channels into one hardware echo. The
   merged build is kept only if it fits where the plain build does not, or uses
   no more ARAM. Otherwise the merge is reverted and the CLI prints a warning.

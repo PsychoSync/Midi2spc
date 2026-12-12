@@ -8,6 +8,39 @@ private let trackerSongExtensions: Set<String> = ["mod", "s3m", "xm", "it"]
 private let supportedSongExtensions: Set<String> =
     trackerSongExtensions.union(["mid", "midi"])
 
+// How far tracker samples may be downsampled, by the lowest rate they keep.
+// Off keeps every sample at full rate. The S-DSP pitch ceiling still applies.
+enum TrackerSampleDownsampling: String, CaseIterable, Identifiable {
+    case off
+    case high
+    case balanced
+    case compact
+    case maximum
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .off: return "Off (Full Rate)"
+        case .high: return "High Quality (16 kHz min)"
+        case .balanced: return "Balanced (8 kHz min, default)"
+        case .compact: return "Compact (6 kHz min)"
+        case .maximum: return "Maximum Fit (4 kHz min)"
+        }
+    }
+
+    // Matches the order of the core's TrackerSampleDownsampling.
+    var bridgeValue: Int {
+        switch self {
+        case .off: return 0
+        case .high: return 1
+        case .balanced: return 2
+        case .compact: return 3
+        case .maximum: return 4
+        }
+    }
+}
+
 @MainActor
 final class OptimizerConfig: ObservableObject {
     init() {
@@ -57,6 +90,7 @@ final class OptimizerConfig: ObservableObject {
     @Published var extractHardwareEcho = true
     @Published var maxEchoDelay = 15
     @Published var detectEchoChannels = false
+    @Published var trackerSampleDownsampling: TrackerSampleDownsampling = .balanced
     @Published var enableHocketChannelPacking = true
     @Published var minHocketGapMs = 15
     @Published var useUniversalPlaceholderBrr = false
@@ -186,6 +220,9 @@ final class OptimizerConfig: ObservableObject {
         extractHardwareEcho = document.extractHardwareEcho
         maxEchoDelay = min(15, max(0, document.maxEchoDelay))
         detectEchoChannels = document.detectEchoChannels ?? false
+        trackerSampleDownsampling = TrackerSampleDownsampling(
+            rawValue: document.trackerSampleDownsampling ?? ""
+        ) ?? .balanced
         enableHocketChannelPacking = document.enableHocketChannelPacking
         minHocketGapMs = min(100, max(0, document.minHocketGapMs))
         useUniversalPlaceholderBrr =
@@ -441,6 +478,7 @@ final class OptimizerConfig: ObservableObject {
             extractHardwareEcho: extractHardwareEcho,
             maxEchoDelay: maxEchoDelay,
             detectEchoChannels: detectEchoChannels,
+            trackerSampleDownsampling: trackerSampleDownsampling.rawValue,
             enableHocketChannelPacking: enableHocketChannelPacking,
             minHocketGapMs: minHocketGapMs,
             useUniversalPlaceholderBrr:
@@ -615,6 +653,7 @@ struct OptimizerConfigDocument: Codable {
     let extractHardwareEcho: Bool
     let maxEchoDelay: Int
     let detectEchoChannels: Bool?
+    let trackerSampleDownsampling: String?
     let enableHocketChannelPacking: Bool
     let minHocketGapMs: Int
     let useUniversalPlaceholderBrr: Bool?
@@ -905,6 +944,8 @@ final class AppState: ObservableObject {
             optimizer.maxEchoDelay
         bridgeConfig.detectEchoChannels =
             optimizer.detectEchoChannels
+        bridgeConfig.trackerSampleDownsampling =
+            optimizer.trackerSampleDownsampling.bridgeValue
         bridgeConfig.enableHocketChannelPacking =
             optimizer.enableHocketChannelPacking
         bridgeConfig.minHocketGapMs =
@@ -5576,6 +5617,7 @@ struct OptimizerSidebar: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
 
+                if !appState.loadedSongIsTracker {
                 GroupBox("SoundFont") {
                     VStack(
                         alignment: .leading,
@@ -6379,18 +6421,6 @@ struct OptimizerSidebar: View {
 
                 GroupBox("Echo & Channel Packing") {
                     VStack(alignment: .leading, spacing: 10) {
-                        if appState.loadedSongIsTracker {
-                            Toggle(
-                                "Consolidate Echo Channels (Trackers)",
-                                isOn: optimizerBinding(
-                                    \.detectEchoChannels
-                                )
-                            )
-                            .help(
-                                "Folds a delayed, quieter copy of a channel into the channel it copies, and plays that channel through the S-DSP echo."
-                            )
-                        }
-
                         Toggle(
                             "Extract Hardware Echo",
                             isOn: $appState.optimizer.extractHardwareEcho
@@ -6462,6 +6492,153 @@ struct OptimizerSidebar: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                }
+
+                if appState.loadedSongIsTracker {
+                    GroupBox("Sample Downsampling") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Picker(
+                                "Lowest Sample Rate",
+                                selection: optimizerBinding(
+                                    \.trackerSampleDownsampling
+                                )
+                            ) {
+                                ForEach(
+                                    TrackerSampleDownsampling.allCases
+                                ) { mode in
+                                    Text(mode.label).tag(mode)
+                                }
+                            }
+                            .help(
+                                "Off keeps every sample at full rate. Lower floors let larger modules fit ARAM by storing samples at a lower rate."
+                            )
+
+                            Text(
+                                "Lower rates fit larger modules into ARAM at the cost of high-frequency brightness. Maximum Fit is only used when you choose it."
+                            )
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+
+                            Toggle(
+                                "Universal Pitch-Adjusted BRR",
+                                isOn: $appState.optimizer.useUniversalPlaceholderBrr
+                            )
+                            .onChange(
+                                of: appState.optimizer.useUniversalPlaceholderBrr
+                            ) { _ in
+                                appState.configurationDidChange()
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    GroupBox("Sequence Compaction") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Toggle(
+                                "Compress Sequence",
+                                isOn: $appState.optimizer.enableSequenceCompression
+                            )
+                            .onChange(
+                                of: appState.optimizer.enableSequenceCompression
+                            ) { _ in
+                                appState.configurationDidChange()
+                            }
+
+                            Picker(
+                                "Target PPQ",
+                                selection: $appState.optimizer.targetPpq
+                            ) {
+                                Text("24").tag(24)
+                                Text("48").tag(48)
+                                Text("96").tag(96)
+                            }
+                            .disabled(
+                                !appState.optimizer.enableSequenceCompression
+                            )
+                            .onChange(
+                                of: appState.optimizer.targetPpq
+                            ) { _ in
+                                appState.configurationDidChange()
+                            }
+
+                            Toggle(
+                                "Subroutine Extraction",
+                                isOn: $appState.optimizer.extractSubroutines
+                            )
+                            .disabled(
+                                !appState.optimizer.enableSequenceCompression
+                            )
+                            .onChange(
+                                of: appState.optimizer.extractSubroutines
+                            ) { _ in
+                                appState.configurationDidChange()
+                            }
+
+                            Toggle(
+                                "Transposed Pattern Reuse",
+                                isOn: $appState.optimizer.enableTransposedSubroutines
+                            )
+                            .disabled(
+                                !appState.optimizer.extractSubroutines
+                            )
+                            .onChange(
+                                of: appState.optimizer.enableTransposedSubroutines
+                            ) { _ in
+                                appState.configurationDidChange()
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    GroupBox("Voice Allocation & Echo") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Picker(
+                                "Voice Priority",
+                                selection: $appState.optimizer.voicePriorityMode
+                            ) {
+                                ForEach(
+                                    OptimizerConfig.VoicePriorityMode.allCases
+                                ) { mode in
+                                    Text(mode.rawValue).tag(mode)
+                                }
+                            }
+                            .onChange(
+                                of: appState.optimizer.voicePriorityMode
+                            ) { _ in
+                                appState.configurationDidChange()
+                            }
+
+                            Toggle(
+                                "Smart Voice Stealing",
+                                isOn: $appState.optimizer.enableSmartVoiceStealing
+                            )
+                            .onChange(
+                                of: appState.optimizer.enableSmartVoiceStealing
+                            ) { _ in
+                                appState.configurationDidChange()
+                            }
+
+                            Toggle(
+                                "Consolidate Echo Channels",
+                                isOn: optimizerBinding(\.detectEchoChannels)
+                            )
+                            .help(
+                                "Folds a delayed, quieter copy of a channel into the channel it copies, and plays that channel through the S-DSP echo."
+                            )
+
+                            Toggle(
+                                "Enable Hocket Channel Packing",
+                                isOn: $appState.optimizer.enableHocketChannelPacking
+                            )
+                            .onChange(
+                                of: appState.optimizer.enableHocketChannelPacking
+                            ) { _ in
+                                appState.configurationDidChange()
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
 
             }

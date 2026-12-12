@@ -11,6 +11,7 @@
 #include "midi2spc/SoundFontCache.h"
 #include "midi2spc/TrackerCompile.h"
 #include "midi2spc/TrackerLoader.h"
+#include "midi2spc/TrackerSampleDownsampling.h"
 #include "midi2spc/TrackerSamplePipeline.h"
 #include "midi2spc/TrackerUnroller.h"
 
@@ -52,6 +53,8 @@ struct CliOverrides {
     bool firstLayerOnly = false;
     // Size samples without encoding them (the analysis path).
     bool deferEncode = false;
+    // Set by --tracker-min-rate: the lowest rate tracker samples may drop to.
+    std::optional<midi2spc::TrackerSampleDownsampling> trackerDownsampling;
     bool bakeDrums = false;
     // Negative when --drum-bake-budget was not given.
     long long drumBakeBudget = -1;
@@ -130,6 +133,9 @@ void applyCliOverrides(midi2spc::OptimizerConfig& config) {
     }
     if (cliOverrides.noNormalize) {
         config.normalizeMixPeak = false;
+    }
+    if (cliOverrides.trackerDownsampling) {
+        config.trackerSampleDownsampling = *cliOverrides.trackerDownsampling;
     }
     if (cliOverrides.perVoiceSequence) {
         config.perVoiceSequences = true;
@@ -624,6 +630,7 @@ void printUsage(const char* program) {
            "[--drum-bake-report] [--bake-drums] "
            "[--render-wav <prefix> --soundfont <sf2|sf3>] "
            "[--no-hardware-noise] [--smart-trim <safe|balanced|aggressive>] "
+           "[--tracker-min-rate <off|16000|8000|6000|4000>] "
            "[--auto-bundled-samples] [--procedural-fallback] "
            "[--all-voices] "
            "[--no-normalize] [--barebones] [--per-voice] "
@@ -2648,6 +2655,26 @@ int main(int argc, char** argv) {
             renderPrefix = argv[++index];
         } else if (argument == "--no-hardware-noise") {
             cliOverrides.noHardwareNoise = true;
+        } else if (argument == "--tracker-min-rate") {
+            if (index + 1 >= argc) {
+                std::cerr << "--tracker-min-rate needs off, 16000, 8000, 6000 or 4000\n";
+                return 2;
+            }
+            const std::string rate = argv[++index];
+            if (rate == "off" || rate == "32000") {
+                cliOverrides.trackerDownsampling = midi2spc::TrackerSampleDownsampling::Off;
+            } else if (rate == "16000") {
+                cliOverrides.trackerDownsampling = midi2spc::TrackerSampleDownsampling::High;
+            } else if (rate == "8000") {
+                cliOverrides.trackerDownsampling = midi2spc::TrackerSampleDownsampling::Balanced;
+            } else if (rate == "6000") {
+                cliOverrides.trackerDownsampling = midi2spc::TrackerSampleDownsampling::Compact;
+            } else if (rate == "4000") {
+                cliOverrides.trackerDownsampling = midi2spc::TrackerSampleDownsampling::Maximum;
+            } else {
+                std::cerr << "Unknown --tracker-min-rate: " << rate << '\n';
+                return 2;
+            }
         } else if (argument == "--smart-trim") {
             if (index + 1 >= argc) {
                 std::cerr << "--smart-trim needs safe, balanced or aggressive\n";

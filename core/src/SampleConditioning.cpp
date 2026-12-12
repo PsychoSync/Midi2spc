@@ -208,7 +208,8 @@ void sf2PanToChannelGains(double pan, double& left, double& right) {
 int requiredSampleRate(
     int sourceRate,
     double maxPlaybackRatio,
-    int maxRate
+    int maxRate,
+    int minRate
 ) {
     if (sourceRate <= 0) {
         return maxRate;
@@ -226,7 +227,7 @@ int requiredSampleRate(
     const int rate = static_cast<int>(
         std::min(wanted, static_cast<double>(limit))
     );
-    return std::max(std::min(4'000, limit), rate);
+    return std::max(std::min(minRate, limit), rate);
 }
 
 std::vector<std::int16_t> resampleLowpass(

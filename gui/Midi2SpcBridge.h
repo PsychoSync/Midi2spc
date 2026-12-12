@@ -180,6 +180,10 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, copy) NSDictionary<NSString *, NSNumber *> *mergedTrackTargets;
 @property(nonatomic, copy) NSDictionary<NSString *, NSString *> *drumSampleAssignments;
 @property(nonatomic) BOOL detectEchoChannels;
+// Tracker songs: the lowest rate a sample may be downsampled to. 0 Off (full
+// rate), 1 High (16 kHz), 2 Balanced (8 kHz, the default), 3 Compact (6 kHz),
+// 4 Maximum (4 kHz).
+@property(nonatomic) NSInteger trackerSampleDownsampling;
 @property(nonatomic) BOOL enableDrumBaking;
 @property(nonatomic) NSUInteger drumBakeBudgetBytes;
 @property(nonatomic) NSInteger drumBakeMinHits;

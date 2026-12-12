@@ -43,11 +43,13 @@ void sf2PanToChannelGains(double pan, double& left, double& right);
 // Lowest stored rate that keeps every frequency audible after playback. A
 // note played `maxPlaybackRatio` times faster than the source moves source
 // content up to 16 kHz / ratio into the 32 kHz output band, so only that
-// band has to be stored. Never above the source rate or `maxRate`.
+// band has to be stored. Never above the source rate or `maxRate`, and never
+// below `minRate` (or the source rate, when that is lower).
 [[nodiscard]] int requiredSampleRate(
     int sourceRate,
     double maxPlaybackRatio,
-    int maxRate = 32'000
+    int maxRate = 32'000,
+    int minRate = 4'000
 );
 
 // Windowed-sinc low-pass resampler. Its cutoff is 0.45 of the target rate, so
