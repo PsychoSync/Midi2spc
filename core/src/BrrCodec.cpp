@@ -1006,13 +1006,17 @@ struct BrrBlock {
 
 // Closed-loop search: every filter and range is tried, and each nibble is
 // chosen against the decoder's actual output so prediction errors do not
-// accumulate. Keeps the block with the smallest squared error.
+// accumulate. Keeps the block with the smallest squared error. With
+// `historyFree`, only filter 0 is tried, so the block decodes the same
+// whatever history the voice has.
 BrrBlock encodeBrrBlock(
     const std::int16_t* target,
-    const BrrHistory& start
+    const BrrHistory& start,
+    bool historyFree
 ) {
     BrrBlock best;
-    for (int filter = 0; filter < 4; ++filter) {
+    const int filterCount = historyFree ? 1 : 4;
+    for (int filter = 0; filter < filterCount; ++filter) {
         for (int range = 0; range <= 12; ++range) {
             BrrBlock candidate;
             candidate.filter = filter;
@@ -1133,8 +1137,15 @@ BrrSample BrrEncoder::encode(
             if (sample.loop && block == loopStart && pass > 0) {
                 history = loopEntry;
             }
-            blocks[block] =
-                encodeBrrBlock(&pcm[block * 16], history);
+            // The S-DSP keeps the decoder history of a voice's previous note
+            // across key-on, so the first block must not depend on it. A
+            // history near full scale overshoots and wraps, and the filter
+            // then runs away. Filter 0 ignores history.
+            blocks[block] = encodeBrrBlock(
+                &pcm[block * 16],
+                history,
+                block == 0
+            );
             history = blocks[block].end;
         }
         // A pass depends only on the history it enters the loop with. Once a

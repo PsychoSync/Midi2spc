@@ -324,6 +324,27 @@ TEST_CASE("BRR encoder emits loop-aligned 16-sample blocks",
     REQUIRE(encoded.loopStartBlock == 1);
 }
 
+TEST_CASE("The first BRR block uses filter 0, so key-on history cannot change it",
+          "[brr][samples]") {
+    // Near full-scale tonal material: with a prediction filter, the first
+    // block would overshoot and wrap if the voice carried a loud history
+    // over from its previous note.
+    midi2spc::PcmSample source;
+    source.sampleRate = 16'000;
+    source.basePitch = 60;
+    source.loop = true;
+    for (std::size_t index = 0; index < 64; ++index) {
+        source.samples.push_back(static_cast<std::int16_t>(
+            30'000.0 * std::sin(2.0 * std::numbers::pi * index / 16.0)
+        ));
+    }
+
+    const midi2spc::BrrSample encoded =
+        midi2spc::BrrEncoder::encode(source);
+
+    REQUIRE((encoded.bytes[0] & 0x0C) == 0);
+}
+
 TEST_CASE("SampleBank loads AddmusicK BRR pack metadata and bytes",
           "[brr][addmusick][bundled]") {
     midi2spc::SampleBank bank;
