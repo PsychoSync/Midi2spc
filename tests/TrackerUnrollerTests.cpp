@@ -521,6 +521,31 @@ TEST_CASE("Vibrato swings the pitch within its depth", "[tracker][unroller]") {
     CHECK(lowest >= -30);
 }
 
+TEST_CASE("Instrument auto-vibrato swings the pitch every tick, as libxmp does", "[tracker][unroller]") {
+    // Rate 62 is libxmp's (62 + 2) >> 2 = 16 per tick: a sine cycle every four
+    // ticks. Depth 15 moves the period by 255 * 15 / 4096 = 0.93 units, which
+    // is about 5.8 cents on a linear module. Tick 1 is the sine peak, so the
+    // period rises and the pitch falls.
+    TrackerModule module = makeModule(ir::SourceFormat::Xm, 1, {makePattern(6, 1)}, {0});
+    module.song.instruments[0].subs[0].vibrato = ir::AutoVibrato{0, 15, 62, 0};
+    Pattern& pattern = module.patterns[0];
+    cellAt(pattern, 1, 0, 0) = noteCell(60);
+
+    const UnrolledTracker unrolled = unroll(module);
+    const auto pitches = eventsOf(unrolled.song, ir::EventKind::Pitch);
+    REQUIRE(pitches.size() >= 4);
+    int lowest = 0;
+    int highest = 0;
+    for (const ir::Event* pitch : pitches) {
+        lowest = std::min(lowest, pitch->value);
+        highest = std::max(highest, pitch->value);
+    }
+    CHECK(lowest <= -5);
+    CHECK(highest >= 5);
+    CHECK(lowest >= -6);
+    CHECK(highest <= 6);
+}
+
 TEST_CASE("Live voices are capped by cutting the oldest tail", "[tracker][unroller]") {
     // Every row starts a note with NNA Continue, so each one leaves a tail
     // that never ends on its own.

@@ -238,7 +238,9 @@ ir::SubInstrument convertSubInstrument(const xmp_subinstrument& sub) {
     out.voice.duplicateCheck = toDuplicateCheck(sub.dct);
     out.voice.duplicateAction = toDuplicateAction(sub.dca);
     out.vibrato.waveform = sub.vwf;
-    out.vibrato.depth = sub.vde;
+    // libxmp plays instrument vibrato at four times the public depth (XM
+    // stores y_depth << 2). Checked against libxmp's per-tick pitchbend.
+    out.vibrato.depth = sub.vde * 4;
     out.vibrato.rate = sub.vra;
     out.vibrato.sweep = sub.vsw;
     return out;
@@ -251,7 +253,12 @@ ir::Instrument convertInstrument(const xmp_instrument& instrument) {
     out.fadeout = instrument.rls;
     out.volumeEnvelope = convertEnvelope(instrument.aei);
     out.panningEnvelope = convertEnvelope(instrument.pei);
-    out.pitchEnvelope = convertEnvelope(instrument.fei);
+    // libxmp keeps IT filter envelopes in the frequency slot, flagged as
+    // filter envelopes. They drive the cutoff, not the pitch, so they are not
+    // loaded as a pitch envelope.
+    if ((instrument.fei.flg & XMP_ENVELOPE_FLT) == 0) {
+        out.pitchEnvelope = convertEnvelope(instrument.fei);
+    }
     out.keymap.reserve(XMP_MAX_KEYS);
     for (int key = 0; key < XMP_MAX_KEYS; ++key) {
         out.keymap.push_back({

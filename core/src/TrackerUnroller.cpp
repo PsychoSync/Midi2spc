@@ -121,6 +121,10 @@ struct Voice {
     double position = 0.0;
     Lfo vib;
     Lfo trem;
+    // Instrument (auto) vibrato. Its sweep shrinks the depth over the first
+    // ticks of the note, as libxmp's insvib does.
+    Lfo autoVib;
+    int autoVibSweep = 0;
 };
 
 struct ChannelState {
@@ -167,6 +171,7 @@ struct NoteTarget {
     double refKey = 60.0;
     int defaultVolume = kMaxVolume;
     ir::VoicePolicy policy;
+    ir::AutoVibrato autoVibrato;  // instrument vibrato (XM vib*, IT vws/vdp/vrt/vsw)
 };
 
 double periodFor(bool linear, double key) {
@@ -1236,6 +1241,7 @@ bool Unroller::resolveNote(int instrument, int key, NoteTarget& out) const {
     out.subFinetune = sub.finetune;
     out.defaultVolume = std::clamp(sub.defaultVolume, 0, kMaxVolume);
     out.policy = sub.voice;
+    out.autoVibrato = sub.vibrato;
     return true;
 }
 
@@ -1329,6 +1335,11 @@ int Unroller::startVoice(
     voice.vib.phase = 0;
     voice.trem = ch.trem;
     voice.trem.phase = 0;
+    // libxmp reads the rate as (vra + 2) >> 2 and starts the sweep at vsw.
+    voice.autoVib.waveform = target.autoVibrato.waveform;
+    voice.autoVib.depth = target.autoVibrato.depth;
+    voice.autoVib.rate = (target.autoVibrato.rate + 2) >> 2;
+    voice.autoVibSweep = target.autoVibrato.sweep;
     voice.channel = allocChannel();
 
     ir::Event event;
@@ -1685,6 +1696,18 @@ void Unroller::updateVoice(int voiceIndex, int frame) {
     if (voice.vibOn) {
         vibDelta = lfoValue(voice.vib, isSt3_, isXm_) / 512;
         advanceLfo(voice.vib);
+    }
+    // libxmp's insvib: sine times depth, divided by 4096 * (1 + sweep); the
+    // sweep then drops by 2 per tick until it is spent.
+    if (voice.autoVib.rate != 0 && voice.autoVib.depth != 0) {
+        vibDelta += lfoValue(voice.autoVib, isSt3_, isXm_) /
+                    (4096.0 * (1 + voice.autoVibSweep));
+        advanceLfo(voice.autoVib);
+    }
+    if (voice.autoVibSweep > 1) {
+        voice.autoVibSweep -= 2;
+    } else {
+        voice.autoVibSweep = 0;
     }
 
     const int volEff = std::clamp(voice.vol + tremDelta, 0, volumeBase_);
