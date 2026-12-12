@@ -21,6 +21,7 @@ add_library(midi2spc_core
     src/SampleConditioning.cpp
     src/SDspModel.cpp
     src/SongSplitter.cpp
+    src/PreviewSegments.cpp
     src/TrackerLoader.cpp
     src/TrackerSamplePipeline.cpp
     src/TrackerUnroller.cpp

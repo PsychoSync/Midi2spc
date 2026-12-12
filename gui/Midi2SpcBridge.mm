@@ -7,6 +7,7 @@
 #include "midi2spc/DrumBaker.h"
 #include "midi2spc/SoundFontBank.h"
 #include "midi2spc/SoundFontCache.h"
+#include "midi2spc/PreviewSegments.h"
 #include "midi2spc/SongSplitter.h"
 #include "midi2spc/SDspModel.h"
 #include "midi2spc/BrrCodec.h"
@@ -210,166 +211,36 @@ double sourceTickSeconds(
 
 void appendAdaptivePreview(
     const midi2spc::SongIR& song,
-    const midi2spc::SongSplitRange& range,
-    const midi2spc::OptimizerConfig& sourceConfig,
-    int depth,
+    std::int64_t startTick,
+    std::int64_t endTick,
+    const midi2spc::OptimizerConfig& config,
     std::vector<short>& pcm,
     std::size_t& segmentCount
 ) {
-    if (range.endTick <= range.startTick) {
-        return;
-    }
-    midi2spc::OptimizerConfig config =
-        sourceConfig;
-    config.splitIntoParts = false;
-    config.isolatedPartStartTick = -1;
-    config.isolatedPartEndTick = -1;
-    config.enableSequenceCompression = true;
-    config.enableDynamicVoiceAllocation = true;
-
-    const midi2spc::SongIR slice =
-        midi2spc::SongSplitter::slice(
+    // The core compiles the range, lowering samples and splitting where a piece
+    // does not fit ARAM. Each piece is rendered at its own length.
+    const std::vector<midi2spc::PreviewSegment> segments =
+        midi2spc::compilePreviewSegments(
             song,
-            range
-        );
-    std::size_t noteCount = 0;
-    for (const midi2spc::Track& track :
-         slice.tracks) {
-        noteCount += track.notes.size();
-    }
-    if (noteCount == 0) {
-        return;
-    }
-    midi2spc::SpcMetadata metadata;
-    metadata.title = "Preview Segment";
-    const midi2spc::CompilationResult result =
-        midi2spc::Compiler(
-            bundledSampleBank()
-        ).compile(
-            slice,
+            startTick,
+            endTick,
             config,
-            metadata
+            bundledSampleBank()
         );
-    if (result.spc.validSpcImage) {
+    for (const midi2spc::PreviewSegment& segment : segments) {
         const double duration =
             std::max(
                 0.02,
-                sourceTickSeconds(
-                    song,
-                    range.endTick
-                ) -
-                sourceTickSeconds(
-                    song,
-                    range.startTick
-                )
+                sourceTickSeconds(song, segment.endTick) -
+                    sourceTickSeconds(song, segment.startTick)
             );
-        const std::vector<short> segment =
-            renderSpcImage(
-                result.spc.data,
-                duration
-            );
-        pcm.insert(
-            pcm.end(),
-            segment.begin(),
-            segment.end()
-        );
+        const std::vector<short> rendered =
+            renderSpcImage(segment.spc, duration);
+        pcm.insert(pcm.end(), rendered.begin(), rendered.end());
         ++segmentCount;
-        return;
     }
-    if (depth >= 14 ||
-        range.endTick -
-            range.startTick <=
-            std::max<std::int64_t>(
-                1,
-                song.ticks_per_quarter_note /
-                4
-            )) {
-        if (!config.useUniversalPlaceholderBrr) {
-            config.useUniversalPlaceholderBrr =
-                true;
-            const midi2spc::CompilationResult
-                placeholder =
-                    midi2spc::Compiler(
-                        bundledSampleBank()
-                    ).compile(
-                        slice,
-                        config,
-                        metadata
-                    );
-            if (placeholder.spc.validSpcImage) {
-                const double duration =
-                    std::max(
-                        0.02,
-                        sourceTickSeconds(
-                            song,
-                            range.endTick
-                        ) -
-                        sourceTickSeconds(
-                            song,
-                            range.startTick
-                        )
-                    );
-                const std::vector<short>
-                    segment =
-                        renderSpcImage(
-                            placeholder
-                                .spc.data,
-                            duration
-                        );
-                pcm.insert(
-                    pcm.end(),
-                    segment.begin(),
-                    segment.end()
-                );
-                ++segmentCount;
-                return;
-            }
-        }
-        throw std::runtime_error(
-            "A preview segment could not fit "
-            "the 64 KB ARAM pool even after "
-            "adaptive splitting and placeholder BRR"
-        );
-    }
-    const std::int64_t middle =
-        range.startTick +
-        (range.endTick -
-         range.startTick) / 2;
-    const double middleSeconds =
-        sourceTickSeconds(song, middle);
-    appendAdaptivePreview(
-        song,
-        {
-            range.startTick,
-            middle,
-            range.startSeconds,
-            middleSeconds,
-            range.startBar,
-            (range.startBar +
-             range.endBar) / 2
-        },
-        config,
-        depth + 1,
-        pcm,
-        segmentCount
-    );
-    appendAdaptivePreview(
-        song,
-        {
-            middle,
-            range.endTick,
-            middleSeconds,
-            range.endSeconds,
-            (range.startBar +
-             range.endBar) / 2,
-            range.endBar
-        },
-        config,
-        depth + 1,
-        pcm,
-        segmentCount
-    );
 }
+
 
 } // namespace
 
@@ -2080,19 +1951,9 @@ void applySoundFontRow(
             std::size_t segments = 0;
             appendAdaptivePreview(
                 song,
-                {
-                    0,
-                    song.duration_ticks,
-                    0.0,
-                    sourceTickSeconds(
-                        song,
-                        song.duration_ticks
-                    ),
-                    0,
-                    1
-                },
-                config,
                 0,
+                song.duration_ticks,
+                config,
                 pcm,
                 segments
             );
@@ -2738,24 +2599,13 @@ void applySoundFontRow(
             std::size_t segments = 0;
             appendAdaptivePreview(
                 song,
-                {
-                    static_cast<std::int64_t>(
-                        selectedPart.startTick
-                    ),
-                    static_cast<std::int64_t>(
-                        selectedPart.endTick
-                    ),
-                    selectedPart.startSeconds,
-                    selectedPart.endSeconds,
-                    static_cast<int>(
-                        selectedPart.startBar
-                    ),
-                    static_cast<int>(
-                        selectedPart.endBar
-                    )
-                },
+                static_cast<std::int64_t>(
+                    selectedPart.startTick
+                ),
+                static_cast<std::int64_t>(
+                    selectedPart.endTick
+                ),
                 config,
-                0,
                 pcm,
                 segments
             );

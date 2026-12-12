@@ -644,6 +644,50 @@ void attachEmbeddedStores(
     }
 }
 
+// Placeholder BRR for a tracker song: each embedded sample becomes the universal
+// tone, so the whole song's BRR is a few bytes per sample. The tone repeats once
+// per 32 frames, so its stored rate is set to make that repetition land at the
+// original sample's frequency for every key. Block offsets are dropped, since
+// the tone has no blocks to point into.
+AllocatedScore placeholderEmbeddedScore(const AllocatedScore& input) {
+    AllocatedScore out = input;
+    const PcmSample tone = SampleBank::universalPlaceholder();
+    const double tonePeriod = static_cast<double>(tone.samples.size());
+    constexpr int kMinPlaceholderRate = 1'000;
+    for (EmbeddedSample& sample : out.song.embedded_samples) {
+        const double loopFrames = static_cast<double>(
+            sample.loop && sample.loopEnd > sample.loopStart
+                ? sample.loopEnd - sample.loopStart
+                : sample.pcm.size()
+        );
+        const double effectiveRate =
+            sample.sampleRate *
+            std::pow(2.0, sample.fineCents / 1200.0);
+        const double wantedRate =
+            effectiveRate * tonePeriod / std::max(1.0, loopFrames);
+        const int rate = std::max(
+            kMinPlaceholderRate,
+            static_cast<int>(std::lround(wantedRate))
+        );
+        sample.pcm = tone.samples;
+        sample.loop = true;
+        sample.oneShot = false;
+        sample.loopStart = 0;
+        sample.loopEnd = static_cast<std::uint32_t>(sample.pcm.size());
+        sample.sampleRate = rate;
+        sample.fineCents = 1200.0 * std::log2(wantedRate / rate);
+    }
+    for (AllocatedVoice& voice : out.allocations) {
+        if (const std::optional<EmbeddedPath> path =
+                parseEmbeddedPath(voice.bundledSamplePath);
+            path.has_value() && path->block >= 0) {
+            voice.bundledSamplePath =
+                formatEmbeddedPath(path->sample, -1, path->cents);
+        }
+    }
+    return out;
+}
+
 // The valid SoundFont sample a voice is assigned. Empty for an automatic
 // voice, and for an assignment whose index the font does not have.
 std::optional<SoundFontSampleAssignment> soundFontAssignment(
@@ -709,11 +753,17 @@ std::optional<std::size_t> trackerControllerAllocation(
 }
 
 SpcCompilationResult SpcCompiler::compile(
-    const AllocatedScore& score,
+    const AllocatedScore& input,
     const SpcMetadata& metadata
 ) const {
     const bool trackerSong =
-        score.song.source_format != ir::SourceFormat::Midi;
+        input.song.source_format != ir::SourceFormat::Midi;
+    std::optional<AllocatedScore> placeholderCopy;
+    if (trackerSong && config_.useUniversalPlaceholderBrr) {
+        placeholderCopy = placeholderEmbeddedScore(input);
+    }
+    const AllocatedScore& score =
+        placeholderCopy ? *placeholderCopy : input;
     if (score.allocations.empty()) {
         SpcCompilationResult empty;
         empty.blockers.push_back(

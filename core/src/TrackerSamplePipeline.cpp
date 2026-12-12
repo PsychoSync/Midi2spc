@@ -233,6 +233,35 @@ Conditioned conditionGroup(
 
 } // namespace
 
+LoweredEmbeddedSample lowerEmbeddedSampleRate(
+    const EmbeddedSample& source,
+    int storedRate
+) {
+    const bool looped =
+        source.loop && source.loopEnd > source.loopStart &&
+        source.loopEnd <= source.pcm.size();
+    const Conditioned built = buildEntry(
+        source.pcm,
+        looped ? source.loopStart : 0,
+        looped ? static_cast<std::uint32_t>(source.pcm.size()) : 0,
+        looped,
+        source.sampleRate,
+        storedRate
+    );
+    LoweredEmbeddedSample out;
+    out.sample = source;
+    out.sample.pcm = built.entry.pcm;
+    out.sample.sampleRate = built.entry.sampleRate;
+    out.sample.loop = built.entry.loop;
+    out.sample.oneShot = built.entry.oneShot;
+    out.sample.loopStart = built.entry.loopStart;
+    out.sample.loopEnd = built.entry.loopEnd;
+    out.sample.fineCents = source.fineCents + built.entry.fineCents;
+    out.leadingPad = built.pad;
+    out.frameScale = built.frameScale;
+    return out;
+}
+
 std::optional<std::string> TrackerSamplePlan::samplePath(int sample) const {
     if (sample < 0 || sample >= static_cast<int>(slots.size()) ||
         slots[sample].entry < 0) {

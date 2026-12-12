@@ -444,6 +444,26 @@ SongIR SongSplitter::slice(
         );
         sliced.time_signatures.front().tick = 0;
     }
+    // Tracker bar boundaries are absolute ticks. The window keeps the ones
+    // inside it, measured from its start.
+    sliced.bar_boundaries.clear();
+    for (const std::int64_t boundary : song.bar_boundaries) {
+        if (boundary >= range.startTick &&
+            boundary < range.endTick) {
+            sliced.bar_boundaries.push_back(
+                boundary - range.startTick
+            );
+        }
+    }
+    // A window that stops before the song's end is not the looping tail, so it
+    // does not jump back. The final window keeps a loop point it contains.
+    sliced.loop_start_tick = -1;
+    if (range.endTick >= song.duration_ticks &&
+        song.loop_start_tick >= range.startTick &&
+        song.loop_start_tick < range.endTick) {
+        sliced.loop_start_tick =
+            song.loop_start_tick - range.startTick;
+    }
     return sliced;
 }
 

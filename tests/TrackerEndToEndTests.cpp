@@ -1,6 +1,9 @@
 #include "midi2spc/Compiler.h"
+#include "midi2spc/EmbeddedSample.h"
 #include "midi2spc/IrLowering.h"
 #include "midi2spc/PerVoiceSpcEncoder.h"
+#include "midi2spc/PreviewSegments.h"
+#include "midi2spc/SongSplitter.h"
 #include "midi2spc/SpcCompiler.h"
 #include "midi2spc/SpcSequenceEncoder.h"
 #include "midi2spc/TrackerEchoDetector.h"
@@ -34,7 +37,9 @@ using midi2spc::SequenceBar;
 using midi2spc::SequenceCompactionResult;
 using midi2spc::SequenceCompactor;
 using midi2spc::SequenceSubroutine;
+using midi2spc::Note;
 using midi2spc::SongIR;
+using midi2spc::Track;
 using midi2spc::kTrackerStereoController;
 using midi2spc::tracker::Cell;
 using midi2spc::tracker::Pattern;
@@ -1398,3 +1403,186 @@ TEST_CASE("Tracker songs keep the single sequence stream unless asked",
 
     CHECK_FALSE(result.spc.perVoiceSequence);
 }
+
+namespace {
+
+// A tracker song with one channel per sample. Each sample is a looping tone of
+// `frames` frames, with its own period so no two samples share their content.
+SongIR multiSampleSong(int channels, std::size_t frames) {
+    constexpr int kRows = 32;
+    Pattern pattern = makePattern(kRows, channels);
+    for (int row = 0; row < kRows; ++row) {
+        for (int channel = 0; channel < channels; ++channel) {
+            Cell cell = noteCell(48 + (row * 5 + channel * 7) % 24);
+            cell.instrument = channel + 2;
+            cellAt(pattern, channels, row, channel) = cell;
+        }
+    }
+    TrackerModule module =
+        makeModule(ir::SourceFormat::It, channels, {pattern}, {0});
+    const ir::Instrument base = module.song.instruments.front();
+    for (int channel = 0; channel < channels; ++channel) {
+        ir::Sample sample;
+        sample.pcm.resize(frames);
+        const double period = 64.0 + 7.0 * channel;
+        for (std::size_t frame = 0; frame < frames; ++frame) {
+            sample.pcm[frame] = static_cast<std::int16_t>(
+                8000.0 * std::sin(2.0 * kPi * static_cast<double>(frame) / period)
+            );
+        }
+        sample.c5Speed = 8363.0;
+        sample.loop = ir::LoopMode::Forward;
+        sample.loopStart = 0;
+        sample.loopEnd = static_cast<std::uint32_t>(frames);
+        module.song.samples.push_back(sample);
+
+        ir::Instrument instrument = base;
+        instrument.subs.front().sampleIndex =
+            static_cast<int>(module.song.samples.size()) - 1;
+        module.song.instruments.push_back(instrument);
+    }
+    return songFromModule(std::move(module));
+}
+
+// Index of the embedded sample the notes of a song play first.
+int firstEmbeddedIndex(const SongIR& song) {
+    for (const Track& track : song.tracks) {
+        for (const Note& note : track.notes) {
+            if (const auto path = midi2spc::parseEmbeddedPath(note.bundled_sample_path)) {
+                return path->sample;
+            }
+        }
+    }
+    return -1;
+}
+
+// Points every note that plays `sample` at block `block` of it, as a 9xx
+// offset would.
+void offsetNotesOf(SongIR& song, int sample, int block) {
+    for (Track& track : song.tracks) {
+        for (Note& note : track.notes) {
+            if (const auto path = midi2spc::parseEmbeddedPath(note.bundled_sample_path);
+                path && path->sample == sample) {
+                note.bundled_sample_path =
+                    midi2spc::formatEmbeddedPath(sample, block, path->cents);
+            }
+        }
+    }
+}
+
+} // namespace
+
+TEST_CASE("Slicing a tracker song keeps its samples and clips its bar boundaries",
+          "[tracker][preview]") {
+    SongIR song = multiSampleSong(1, 4'096);
+    const std::int64_t duration = song.duration_ticks;
+    song.bar_boundaries = {0, duration / 4, duration / 2, duration * 3 / 4};
+    song.loop_start_tick = duration / 8;
+
+    const SongIR middle = midi2spc::SongSplitter::slice(
+        song,
+        {duration / 4, duration * 3 / 4, 0.0, 0.0, 0, 0}
+    );
+    CHECK(middle.source_format == song.source_format);
+    CHECK(middle.embedded_samples.size() == song.embedded_samples.size());
+    CHECK(middle.bar_boundaries ==
+          std::vector<std::int64_t>{0, duration / 4});
+    CHECK(middle.loop_start_tick == -1);
+
+    const SongIR whole = midi2spc::SongSplitter::slice(
+        song,
+        {0, duration, 0.0, 0.0, 0, 0}
+    );
+    CHECK(whole.loop_start_tick == duration / 8);
+}
+
+TEST_CASE("Lowering an embedded sample keeps its length and remaps its block offsets",
+          "[tracker][preview]") {
+    SongIR song = multiSampleSong(1, 4'096);
+    const int sample = firstEmbeddedIndex(song);
+    REQUIRE(sample >= 0);
+    offsetNotesOf(song, sample, 40);
+    const midi2spc::EmbeddedSample before =
+        song.embedded_samples[static_cast<std::size_t>(sample)];
+
+    SongIR fitted = song;
+    const std::size_t remaining =
+        midi2spc::fitEmbeddedSamplesToBudget(fitted, 0, 4'000);
+    const midi2spc::EmbeddedSample& after =
+        fitted.embedded_samples[static_cast<std::size_t>(sample)];
+
+    CHECK(after.sampleRate == 4'000);
+    CHECK(remaining == midi2spc::BrrEncoder::encodedBytes(after.pcm.size()));
+    const double beforeSeconds =
+        static_cast<double>(before.pcm.size()) / before.sampleRate;
+    const double afterSeconds =
+        static_cast<double>(after.pcm.size()) / after.sampleRate;
+    CHECK(std::abs(afterSeconds - beforeSeconds) < 0.02 * beforeSeconds);
+
+    bool sawOffset = false;
+    for (const Track& track : fitted.tracks) {
+        for (const Note& note : track.notes) {
+            const auto path = midi2spc::parseEmbeddedPath(note.bundled_sample_path);
+            if (!path || path->sample != sample) {
+                continue;
+            }
+            sawOffset = true;
+            CHECK(path->block >= 0);
+            CHECK(static_cast<std::size_t>(path->block) * 16 < after.pcm.size());
+        }
+    }
+    CHECK(sawOffset);
+    // The original song keeps its own rate.
+    CHECK(song.embedded_samples[static_cast<std::size_t>(sample)].sampleRate ==
+          before.sampleRate);
+}
+
+TEST_CASE("Placeholder BRR replaces embedded samples and tolerates block offsets",
+          "[tracker][preview]") {
+    SongIR song = multiSampleSong(2, 4'096);
+    for (int sample = 0;
+         sample < static_cast<int>(song.embedded_samples.size());
+         ++sample) {
+        offsetNotesOf(song, sample, 40);
+    }
+
+    OptimizerConfig full;
+    const midi2spc::CompilationResult baseline =
+        midi2spc::Compiler().compile(song, full);
+    REQUIRE(baseline.spc.validSpcImage);
+
+    OptimizerConfig placeholder;
+    placeholder.useUniversalPlaceholderBrr = true;
+    const midi2spc::CompilationResult result =
+        midi2spc::Compiler().compile(song, placeholder);
+    REQUIRE(result.spc.validSpcImage);
+    requireValidSpc(result.spc.data);
+    CHECK(result.spc.aramBudget.brr_sample_pool < 1'024);
+    CHECK(baseline.spc.aramBudget.brr_sample_pool >
+          4 * result.spc.aramBudget.brr_sample_pool);
+}
+
+TEST_CASE("Oversized tracker preview pieces lower their samples and fit ARAM",
+          "[tracker][preview]") {
+    const SongIR song = multiSampleSong(3, 60'000);
+    REQUIRE(midi2spc::referencedEmbeddedBrrBytes(song) > 64'000);
+
+    const std::vector<midi2spc::PreviewSegment> segments =
+        midi2spc::compilePreviewSegments(
+            song,
+            0,
+            song.duration_ticks,
+            OptimizerConfig{},
+            std::make_shared<const midi2spc::SampleBank>()
+        );
+    REQUIRE(!segments.empty());
+    CHECK(segments.front().startTick == 0);
+    CHECK(segments.back().endTick == song.duration_ticks);
+    bool anyFitted = false;
+    for (const midi2spc::PreviewSegment& segment : segments) {
+        requireValidSpc(segment.spc);
+        anyFitted = anyFitted || segment.fittedSamples;
+    }
+    CHECK(anyFitted);
+}
+

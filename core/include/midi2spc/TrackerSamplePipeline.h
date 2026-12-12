@@ -103,4 +103,21 @@ struct TrackerSamplePlan {
     const SamplePipelineOptions& options = {}
 );
 
+// An already-conditioned sample stored at a lower rate. A frame x of the input
+// lands at leadingPad + x * frameScale in `sample`, so a block b of the input
+// (frame 16 * b) lands in block round((leadingPad + 16 * b * frameScale) / 16).
+struct LoweredEmbeddedSample {
+    EmbeddedSample sample;
+    int leadingPad = 0;
+    double frameScale = 1.0;
+};
+
+// Resamples a stored sample to `storedRate`, keeping its duration, its root
+// key and its pitch. The loop is realigned to whole blocks as the plan does
+// for source samples, and the stretch goes into the sample's fineCents.
+[[nodiscard]] LoweredEmbeddedSample lowerEmbeddedSampleRate(
+    const EmbeddedSample& source,
+    int storedRate
+);
+
 } // namespace midi2spc::tracker
