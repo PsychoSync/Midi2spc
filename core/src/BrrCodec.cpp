@@ -1089,7 +1089,8 @@ BrrBlock encodeBrrBlock(
 
 BrrSample BrrEncoder::encode(
     const PcmSample& sample,
-    int loopStartSample
+    int loopStartSample,
+    const std::vector<int>& historyFreeBlocks
 ) {
     if (sample.samples.empty()) {
         throw std::invalid_argument("Cannot BRR-encode an empty sample");
@@ -1131,6 +1132,14 @@ BrrSample BrrEncoder::encode(
     const int passes = sample.loop ? 3 : 1;
     BrrHistory loopEntry;
     std::vector<BrrBlock> blocks(blockCount);
+    // Blocks a voice starts decoding at: block 0 and every 9xx target.
+    std::vector<bool> historyFree(blockCount, false);
+    historyFree[0] = true;
+    for (const int block : historyFreeBlocks) {
+        if (block >= 0 && static_cast<std::size_t>(block) < blockCount) {
+            historyFree[static_cast<std::size_t>(block)] = true;
+        }
+    }
     for (int pass = 0; pass < passes; ++pass) {
         BrrHistory history;
         for (std::size_t block = 0; block < blockCount; ++block) {
@@ -1138,13 +1147,13 @@ BrrSample BrrEncoder::encode(
                 history = loopEntry;
             }
             // The S-DSP keeps the decoder history of a voice's previous note
-            // across key-on, so the first block must not depend on it. A
-            // history near full scale overshoots and wraps, and the filter
-            // then runs away. Filter 0 ignores history.
+            // across key-on, so a block a voice starts at must not depend on
+            // it. A history near full scale overshoots and wraps, and the
+            // filter then runs away. Filter 0 ignores history.
             blocks[block] = encodeBrrBlock(
                 &pcm[block * 16],
                 history,
-                block == 0
+                historyFree[block]
             );
             history = blocks[block].end;
         }

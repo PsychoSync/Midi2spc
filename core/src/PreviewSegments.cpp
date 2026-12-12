@@ -80,34 +80,67 @@ struct Builder {
     std::vector<PreviewSegment>& out;
 };
 
-void appendPiece(const Builder& builder, std::int64_t startTick, std::int64_t endTick, int depth) {
-    if (endTick <= startTick) {
-        return;
-    }
-    OptimizerConfig config = builder.source;
-    config.splitIntoParts = false;
-    config.isolatedPartStartTick = -1;
-    config.isolatedPartEndTick = -1;
-    config.enableSequenceCompression = true;
-    config.enableDynamicVoiceAllocation = true;
+PreviewSegment makeSegment(
+    const SongIR& song,
+    std::int64_t startTick,
+    std::int64_t endTick,
+    std::int64_t renderStartTick,
+    std::int64_t renderEndTick,
+    const std::vector<std::uint8_t>& spc,
+    bool fittedSamples,
+    bool placeholder
+) {
+    PreviewSegment segment;
+    segment.startTick = startTick;
+    segment.endTick = endTick;
+    segment.renderStartTick = renderStartTick;
+    segment.renderEndTick = renderEndTick;
+    segment.startSeconds = songSecondsAtTick(song, startTick);
+    segment.endSeconds = songSecondsAtTick(song, endTick);
+    segment.renderStartSeconds = songSecondsAtTick(song, renderStartTick);
+    segment.renderEndSeconds = songSecondsAtTick(song, renderEndTick);
+    segment.spc = spc;
+    segment.fittedSamples = fittedSamples;
+    segment.placeholder = placeholder;
+    return segment;
+}
 
-    const SongSplitRange range{startTick, endTick, 0.0, 0.0, 0, 0};
+// Margins of a piece, in quarter notes: a note that started before the window
+// has sounded for `kLeadQuarters` when the window begins, and a note that is
+// still sounding at its end is cut `kTrailQuarters` later.
+constexpr std::int64_t kLeadQuarters = 2;
+constexpr std::int64_t kTrailQuarters = 1;
+
+// Compiles the window [startTick, endTick) rendered from renderStart to
+// renderEnd, and appends it. Returns false when neither the plain nor the
+// lowered image fits ARAM, so the caller can try a smaller render.
+bool renderPiece(
+    const Builder& builder,
+    const OptimizerConfig& config,
+    const SpcMetadata& metadata,
+    std::int64_t startTick,
+    std::int64_t endTick,
+    std::int64_t renderStart,
+    std::int64_t renderEnd
+) {
+    const SongSplitRange range{renderStart, renderEnd, 0.0, 0.0, 0, 0};
     const SongIR slice = SongSplitter::slice(builder.song, range);
     std::size_t noteCount = 0;
     for (const Track& track : slice.tracks) {
         noteCount += track.notes.size();
     }
     if (noteCount == 0) {
-        return;
+        PreviewSegment silence = makeSegment(builder.song, startTick, endTick, renderStart, renderEnd, {}, false, false);
+        silence.silent = true;
+        builder.out.push_back(std::move(silence));
+        return true;
     }
-    SpcMetadata metadata;
-    metadata.title = "Preview Segment";
 
-    const CompilationResult whole =
+    const CompilationResult plain =
         Compiler(builder.bank).compile(slice, config, metadata);
-    if (whole.spc.validSpcImage) {
-        builder.out.push_back({startTick, endTick, whole.spc.data, false, false});
-        return;
+    if (plain.spc.validSpcImage) {
+        builder.out.push_back(makeSegment(builder.song, startTick, endTick, renderStart, renderEnd, plain.spc.data, false, false));
+        return true;
     }
 
     // Tracker pieces first try their own samples at a lower rate. Only their
@@ -124,9 +157,44 @@ void appendPiece(const Builder& builder, std::int64_t startTick, std::int64_t en
         const CompilationResult lowered =
             Compiler(builder.bank).compile(fitted, config, metadata);
         if (lowered.spc.validSpcImage) {
-            builder.out.push_back({startTick, endTick, lowered.spc.data, true, false});
-            return;
+            builder.out.push_back(makeSegment(builder.song, startTick, endTick, renderStart, renderEnd, lowered.spc.data, true, false));
+            return true;
         }
+    }
+    return false;
+}
+
+void appendPiece(const Builder& builder, std::int64_t startTick, std::int64_t endTick, int depth) {
+    if (endTick <= startTick) {
+        return;
+    }
+    OptimizerConfig config = builder.source;
+    config.splitIntoParts = false;
+    config.isolatedPartStartTick = -1;
+    config.isolatedPartEndTick = -1;
+    config.enableSequenceCompression = true;
+    config.enableDynamicVoiceAllocation = true;
+    SpcMetadata metadata;
+    metadata.title = "Preview Segment";
+
+    const std::int64_t quarter =
+        std::max(1, builder.song.ticks_per_quarter_note);
+    const std::int64_t marginStart =
+        std::max<std::int64_t>(0, startTick - kLeadQuarters * quarter);
+    const std::int64_t marginEnd = std::min<std::int64_t>(
+        builder.song.duration_ticks,
+        endTick + kTrailQuarters * quarter
+    );
+
+    // The margins come first, so a note that spans the boundary keeps
+    // sounding. A dense piece may not fit with them, so the bare window is
+    // tried next, and only then is the piece split.
+    if (renderPiece(builder, config, metadata, startTick, endTick, marginStart, marginEnd)) {
+        return;
+    }
+    if ((marginStart != startTick || marginEnd != endTick) &&
+        renderPiece(builder, config, metadata, startTick, endTick, startTick, endTick)) {
+        return;
     }
 
     if (depth >= kMaxSplitDepth ||
@@ -135,12 +203,14 @@ void appendPiece(const Builder& builder, std::int64_t startTick, std::int64_t en
                 1,
                 builder.song.ticks_per_quarter_note / 4
             )) {
+        const SongSplitRange window{startTick, endTick, 0.0, 0.0, 0, 0};
+        const SongIR slice = SongSplitter::slice(builder.song, window);
         OptimizerConfig placeholderConfig = config;
         placeholderConfig.useUniversalPlaceholderBrr = true;
         const CompilationResult placeholder =
             Compiler(builder.bank).compile(slice, placeholderConfig, metadata);
         if (placeholder.spc.validSpcImage) {
-            builder.out.push_back({startTick, endTick, placeholder.spc.data, false, true});
+            builder.out.push_back(makeSegment(builder.song, startTick, endTick, startTick, endTick, placeholder.spc.data, false, true));
             return;
         }
         throw std::runtime_error(
@@ -154,6 +224,7 @@ void appendPiece(const Builder& builder, std::int64_t startTick, std::int64_t en
     appendPiece(builder, startTick, middle, depth + 1);
     appendPiece(builder, middle, endTick, depth + 1);
 }
+
 
 } // namespace
 
@@ -201,6 +272,22 @@ std::size_t fitEmbeddedSamplesToBudget(
         );
         lowerEntry(slice, largest, next);
     }
+}
+
+PreviewKeepWindow previewKeepWindow(
+    const PreviewSegment& segment,
+    int sampleRate
+) {
+    const auto toFrames = [sampleRate](double seconds) {
+        return static_cast<std::size_t>(
+            std::llround(std::max(0.0, seconds) * sampleRate)
+        );
+    };
+    PreviewKeepWindow window;
+    window.offsetFrames =
+        toFrames(segment.startSeconds - segment.renderStartSeconds);
+    window.frames = toFrames(segment.endSeconds - segment.startSeconds);
+    return window;
 }
 
 std::vector<PreviewSegment> compilePreviewSegments(

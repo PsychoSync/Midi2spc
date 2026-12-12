@@ -349,7 +349,8 @@ TEST_CASE("Tracker loader reads a ProTracker MOD fixture", "[tracker]") {
     CHECK(plain.pcm == scaled8({-128, -64, 0, 63, 127, -1, 1, 2}));
     CHECK(plain.loop == ir::LoopMode::None);
     CHECK(plain.isOneShot);
-    CHECK(plain.c5Speed == Catch::Approx(8363.0).epsilon(0.001));
+    // libxmp plays ProTracker modules on the PAL Amiga clock: C-4 is 8287 Hz.
+    CHECK(plain.c5Speed == Catch::Approx(8287.0).epsilon(0.001));
 
     const ir::Sample& looped = module.song.samples[1];
     CHECK(looped.pcm.size() == 16);

@@ -231,12 +231,28 @@ void appendAdaptivePreview(
         const double duration =
             std::max(
                 0.02,
-                sourceTickSeconds(song, segment.endTick) -
-                    sourceTickSeconds(song, segment.startTick)
+                segment.renderEndSeconds -
+                    segment.renderStartSeconds
             );
+        // Keep only the segment's own window; the margins overlap the
+        // neighbouring segments.
+        const midi2spc::PreviewKeepWindow keep =
+            midi2spc::previewKeepWindow(segment, 32'000);
+        if (segment.silent) {
+            pcm.insert(pcm.end(), 2 * keep.frames, static_cast<short>(0));
+            ++segmentCount;
+            continue;
+        }
         const std::vector<short> rendered =
             renderSpcImage(segment.spc, duration);
-        pcm.insert(pcm.end(), rendered.begin(), rendered.end());
+        const std::size_t frames = rendered.size() / 2;
+        const std::size_t from = std::min(keep.offsetFrames, frames);
+        const std::size_t count = std::min(keep.frames, frames - from);
+        pcm.insert(
+            pcm.end(),
+            rendered.begin() + static_cast<std::ptrdiff_t>(2 * from),
+            rendered.begin() + static_cast<std::ptrdiff_t>(2 * (from + count))
+        );
         ++segmentCount;
     }
 }

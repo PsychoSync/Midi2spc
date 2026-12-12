@@ -1,3 +1,4 @@
+#include "midi2spc/BrrCodec.h"
 #include "midi2spc/Compiler.h"
 #include "midi2spc/EmbeddedSample.h"
 #include "midi2spc/IrLowering.h"
@@ -1537,6 +1538,46 @@ TEST_CASE("Lowering an embedded sample keeps its length and remaps its block off
           before.sampleRate);
 }
 
+TEST_CASE("A 9xx offset block of a tracker sample is stored with filter 0",
+          "[tracker][brr]") {
+    SongIR song = multiSampleSong(1, 4'096);
+    const midi2spc::EmbeddedSample& stored = song.embedded_samples.front();
+    midi2spc::PcmSample pcm;
+    pcm.samples = stored.pcm;
+    pcm.loop = stored.loop;
+    pcm.loopStartSample = static_cast<int>(stored.loopStart);
+    const std::vector<std::uint8_t> plain =
+        midi2spc::BrrEncoder::encode(pcm).bytes;
+
+    // Pick a block whose prediction filter the flag changes, so finding the
+    // key-on encoding in ARAM shows the flag was applied.
+    int block = -1;
+    std::vector<std::uint8_t> keyOn;
+    for (int candidate = 1; candidate < 40 && block < 0; ++candidate) {
+        std::vector<std::uint8_t> bytes =
+            midi2spc::BrrEncoder::encode(pcm, -1, {candidate}).bytes;
+        if (bytes != plain) {
+            block = candidate;
+            keyOn = std::move(bytes);
+        }
+    }
+    REQUIRE(block > 0);
+
+    offsetNotesOf(song, 0, block);
+    const midi2spc::CompilationResult result =
+        midi2spc::Compiler().compile(song, OptimizerConfig{});
+    REQUIRE(result.spc.validSpcImage);
+    const auto aramBegin =
+        result.spc.data.begin() + static_cast<std::ptrdiff_t>(kAramStart);
+    const auto found = std::search(
+        aramBegin,
+        aramBegin + static_cast<std::ptrdiff_t>(kAramSize),
+        keyOn.begin(),
+        keyOn.end()
+    );
+    CHECK(found != aramBegin + static_cast<std::ptrdiff_t>(kAramSize));
+}
+
 TEST_CASE("Placeholder BRR replaces embedded samples and tolerates block offsets",
           "[tracker][preview]") {
     SongIR song = multiSampleSong(2, 4'096);
@@ -1579,10 +1620,58 @@ TEST_CASE("Oversized tracker preview pieces lower their samples and fit ARAM",
     CHECK(segments.front().startTick == 0);
     CHECK(segments.back().endTick == song.duration_ticks);
     bool anyFitted = false;
-    for (const midi2spc::PreviewSegment& segment : segments) {
+    for (std::size_t index = 0; index < segments.size(); ++index) {
+        const midi2spc::PreviewSegment& segment = segments[index];
         requireValidSpc(segment.spc);
         anyFitted = anyFitted || segment.fittedSamples;
+        // Each piece renders its window plus a margin on both sides, and the
+        // windows meet end to start.
+        CHECK(segment.renderStartTick <= segment.startTick);
+        CHECK(segment.renderEndTick >= segment.endTick);
+        if (index + 1 < segments.size()) {
+            CHECK(segment.endTick == segments[index + 1].startTick);
+        }
     }
     CHECK(anyFitted);
+}
+
+TEST_CASE("A preview piece keeps only its own window of the overlapping render",
+          "[tracker][preview]") {
+    midi2spc::PreviewSegment piece;
+    piece.startSeconds = 2.0;
+    piece.endSeconds = 5.0;
+    piece.renderStartSeconds = 1.0;
+    piece.renderEndSeconds = 6.0;
+    const midi2spc::PreviewKeepWindow window =
+        midi2spc::previewKeepWindow(piece, 32'000);
+    CHECK(window.offsetFrames == 32'000);
+    CHECK(window.frames == 96'000);
+
+    // A window that starts at the render start keeps from the first frame.
+    piece.renderStartSeconds = piece.startSeconds;
+    CHECK(midi2spc::previewKeepWindow(piece, 32'000).offsetFrames == 0);
+}
+
+TEST_CASE("A song without notes is one silent preview segment of its full length",
+          "[tracker][preview]") {
+    const SongIR song = songFromModule(
+        makeModule(ir::SourceFormat::It, 1, {makePattern(8, 1)}, {0}));
+    const std::vector<midi2spc::PreviewSegment> segments =
+        midi2spc::compilePreviewSegments(
+            song,
+            0,
+            song.duration_ticks,
+            OptimizerConfig{},
+            std::make_shared<const midi2spc::SampleBank>()
+        );
+    REQUIRE(segments.size() == 1);
+    CHECK(segments.front().silent);
+    CHECK(segments.front().spc.empty());
+    const midi2spc::PreviewKeepWindow window =
+        midi2spc::previewKeepWindow(segments.front(), 32'000);
+    const double seconds =
+        segments.front().endSeconds - segments.front().startSeconds;
+    CHECK(window.offsetFrames == 0);
+    CHECK(window.frames == static_cast<std::size_t>(std::llround(seconds * 32'000)));
 }
 

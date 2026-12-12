@@ -539,3 +539,28 @@ TEST_CASE("Live voices are capped by cutting the oldest tail", "[tracker][unroll
     CHECK(eventsOf(unrolled.song, ir::EventKind::NoteCut).size() >= 40);
 }
 
+TEST_CASE("An instrument number without a note resets the channel volume", "[tracker][unroller]") {
+    // Row 0 slides the volume down to silence. Row 1 has only an instrument
+    // number, which libxmp treats as a volume reset to the sample's default
+    // (64, which is 127 on the event scale). The sample keeps playing.
+    Pattern pattern = makePattern(2, 1);
+    cellAt(pattern, 1, 0, 0) = noteCell(60);
+    cellAt(pattern, 1, 0, 0).effect = 0x0A;        // Axy: volume slide
+    cellAt(pattern, 1, 0, 0).effectParam = 0x0F;   // down 15 per tick
+    cellAt(pattern, 1, 1, 0).instrument = 1;
+
+    const UnrolledTracker unrolled =
+        unroll(makeModule(ir::SourceFormat::Mod, 1, {pattern}, {0}));
+
+    bool reset = false;
+    for (const ir::Event* event : eventsOf(unrolled.song, ir::EventKind::Volume)) {
+        if (event->tick == 6) {
+            reset = event->value == 127;
+        }
+    }
+    CHECK(reset);
+    CHECK(eventsOf(unrolled.song, ir::EventKind::NoteOff).empty());
+    CHECK(eventsOf(unrolled.song, ir::EventKind::NoteCut).empty());
+}
+
+

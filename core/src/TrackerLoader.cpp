@@ -161,10 +161,19 @@ std::string fixedString(const char* text, std::size_t size) {
 }
 
 // libxmp's c2spd convention: 8363 Hz at zero transpose and finetune, with
-// 128 finetune steps per semitone.
-double sampleRateFor(int transpose, int finetune) {
-    return 8363.0 * std::exp2((transpose * 128.0 + finetune) / 1536.0);
+// 128 finetune steps per semitone. MOD samples use their own base rate, see
+// kModBaseRate.
+double sampleRateFor(double baseRate, int transpose, int finetune) {
+    return baseRate * std::exp2((transpose * 128.0 + finetune) / 1536.0);
 }
+
+// libxmp's C-4 rate for MOD samples, which have no c2spd. Every MOD type this
+// loader accepts (ProTracker, NoiseTracker, SoundTracker, StarTrekker) plays on
+// the PAL Amiga clock, so C-4 is 8287 Hz (libxmp's C4_PAL_RATE). At NTSC's 8363
+// a sample would sound 16 cents sharp. FastTracker-style modules use NTSC, but
+// the loader rejects them as unsupported.
+constexpr double kModBaseRate = 8287.0;
+
 
 ir::Envelope convertEnvelope(const xmp_envelope& envelope) {
     ir::Envelope out;
@@ -488,6 +497,10 @@ TrackerModule loadTrackerModule(const std::string& path) {
     // Some formats (MOD) keep the name on the instrument, so take it from there.
     // Sample names are used only when the sample has its own.
     std::vector<bool> rateSet(song.samples.size(), false);
+    // XM, IT and S3M store c2spd in the instrument, so the base is 8363 Hz.
+    // MOD samples take libxmp's Amiga-clock base.
+    const double baseRate =
+        out.format == ir::SourceFormat::Mod ? kModBaseRate : 8363.0;
     for (ir::Instrument& instrument : song.instruments) {
         for (ir::SubInstrument& sub : instrument.subs) {
             if (sub.sampleIndex < 0 ||
@@ -502,7 +515,7 @@ TrackerModule loadTrackerModule(const std::string& path) {
             if (rateSet[sub.sampleIndex]) {
                 continue;
             }
-            sample.c5Speed = sampleRateFor(sub.transpose, sub.finetune);
+            sample.c5Speed = sampleRateFor(baseRate, sub.transpose, sub.finetune);
             rateSet[sub.sampleIndex] = true;
         }
     }

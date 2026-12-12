@@ -30,4 +30,10 @@ public:
     );
 };
 
+// Seconds from the song's start to `tick`, following its tempo events.
+[[nodiscard]] double songSecondsAtTick(
+    const SongIR& song,
+    std::int64_t tick
+);
+
 } // namespace midi2spc

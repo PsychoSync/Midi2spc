@@ -128,6 +128,9 @@ struct ChannelState {
     RowPlan plan{};
     bool pendingNote = false;
     int instrument = -1;       // IR instrument index, -1 = none yet
+    // Key of the channel's last note. A note-less instrument row picks its
+    // sub-instrument by this key, as libxmp does.
+    int lastKey = 60;
     int pan = kPanCentre;
     int master = kMaxVolume;   // channel master volume, from the module
     int masterMem = 0;         // IT Nxx memory
@@ -798,8 +801,23 @@ void Unroller::noteAndEffects(int c) {
     if (ch.cell.effect == fx::kOffset) {
         offsetFrames = memoryOf(ch.offsetMem, ch.cell.effectParam) * 256;
     }
+    if (!isNoteKey(ch.cell.note) && ch.cell.note != fx::kNoteOff &&
+        ch.cell.instrument != 0) {
+        // libxmp: a valid instrument number resets the channel's volume to
+        // that instrument's default, with or without a note. The sample keeps
+        // playing, and a slide on the row runs from the reset level, so
+        // ProTracker-style repeated volume slides stay at their intended level.
+        if (const int v = liveVoice(c); v >= 0) {
+            NoteTarget target;
+            if (resolveNote(ch.instrument, ch.lastKey, target)) {
+                voices_[static_cast<std::size_t>(v)].vol =
+                    target.defaultVolume;
+            }
+        }
+    }
     if (isNoteKey(ch.cell.note)) {
         const int key = ch.cell.note - 1;
+        ch.lastKey = key;
         if (tonePorta) {
             // Tone portamento moves the sounding voice to the new pitch
             // without starting a new note. An instrument number on the row

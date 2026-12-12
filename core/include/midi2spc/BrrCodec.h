@@ -77,9 +77,13 @@ public:
         const std::vector<std::int16_t>& samples
     );
 
+    // `historyFreeBlocks` lists the blocks a voice can start decoding at (a
+    // 9xx offset). Each is encoded with filter 0, like block 0, because the
+    // S-DSP keeps the previous note's decoder history across key-on.
     [[nodiscard]] static BrrSample encode(
         const PcmSample& sample,
-        int loopStartSample = -1
+        int loopStartSample = -1,
+        const std::vector<int>& historyFreeBlocks = {}
     );
 
     // BRR bytes that encode() produces for a sample of this many frames: 9

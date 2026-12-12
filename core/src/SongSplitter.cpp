@@ -211,6 +211,13 @@ void appendExactBoundary(
 
 } // namespace
 
+double songSecondsAtTick(
+    const SongIR& song,
+    std::int64_t tick
+) {
+    return secondsAtTick(song, tick);
+}
+
 std::vector<SongSplitRange> SongSplitter::ranges(
     const SongIR& song,
     const OptimizerConfig& config

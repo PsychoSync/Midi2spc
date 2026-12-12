@@ -345,6 +345,31 @@ TEST_CASE("The first BRR block uses filter 0, so key-on history cannot change it
     REQUIRE((encoded.bytes[0] & 0x0C) == 0);
 }
 
+TEST_CASE("9xx offset blocks are encoded with filter 0 without changing the layout",
+          "[brr][samples]") {
+    midi2spc::PcmSample source;
+    source.sampleRate = 16'000;
+    source.basePitch = 60;
+    source.loop = true;
+    for (std::size_t index = 0; index < 160; ++index) {
+        source.samples.push_back(static_cast<std::int16_t>(
+            20'000.0 * std::sin(2.0 * std::numbers::pi * index / 23.0)
+        ));
+    }
+
+    const midi2spc::BrrSample plain =
+        midi2spc::BrrEncoder::encode(source);
+    const midi2spc::BrrSample offsets =
+        midi2spc::BrrEncoder::encode(source, -1, {4, 99, -1});
+
+    REQUIRE(offsets.bytes.size() == plain.bytes.size());
+    // The default encode picks a prediction filter here, so the check below
+    // shows the flag changed the block.
+    REQUIRE((plain.bytes[4 * 9] & 0x0C) != 0);
+    REQUIRE((offsets.bytes[4 * 9] & 0x0C) == 0);
+    REQUIRE(offsets.loopStartBlock == plain.loopStartBlock);
+}
+
 TEST_CASE("SampleBank loads AddmusicK BRR pack metadata and bytes",
           "[brr][addmusick][bundled]") {
     midi2spc::SampleBank bank;

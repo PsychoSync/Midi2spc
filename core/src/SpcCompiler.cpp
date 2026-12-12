@@ -83,6 +83,9 @@ struct SampleEntry {
     int embeddedEntry = -1;
     int aliasBase = -1;
     int aliasBlock = 0;
+    // Stores only: the blocks that 9xx aliases start decoding at. They are
+    // encoded with filter 0 (see BrrEncoder::encode).
+    std::vector<int> keyOnBlocks;
 };
 
 // One SoundFont span with the tuning and envelope of the zone that uses it.
@@ -444,7 +447,11 @@ void encodeSampleEntry(SampleEntry& sample) {
     if (sample.preEncoded || sample.brrReady) {
         return;
     }
-    sample.brr = BrrEncoder::encode(sample.pcm);
+    sample.brr = BrrEncoder::encode(
+        sample.pcm,
+        -1,
+        sample.keyOnBlocks
+    );
     sample.brr.tuning = sample.fineTuning256 & 0xFF;
     sample.brr.subtuning = sample.subtuning & 0xFF;
     sample.brr.gain = sample.gain;
@@ -640,6 +647,8 @@ void attachEmbeddedStores(
         if (alias.embeddedEntry >= 0) {
             alias.aliasBase =
                 static_cast<int>(storeOf.at(alias.embeddedEntry));
+            samples[static_cast<std::size_t>(alias.aliasBase)]
+                .keyOnBlocks.push_back(alias.aliasBlock);
         }
     }
 }

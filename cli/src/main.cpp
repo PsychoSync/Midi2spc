@@ -4,6 +4,7 @@
 #include "midi2spc/Compiler.h"
 #include "midi2spc/DrumBaker.h"
 #include "midi2spc/DrumDetector.h"
+#include "midi2spc/PreviewSegments.h"
 #include "midi2spc/SongSplitter.h"
 #include "midi2spc/BrrCodec.h"
 #include "midi2spc/SoundFontBank.h"
@@ -632,6 +633,7 @@ void printUsage(const char* program) {
            "[--dump-tracker <mod|s3m|xm|it file>] "
            "[--dump-tracker-samples <mod|s3m|xm|it file>] "
            "[--dump-tracker-ir <mod|s3m|xm|it file>] "
+           "[--render-preview-wav <out.wav> <song file>] "
            "[-o <output.spc> [--detect-echo-channels]] "
            "<midi-file|mod|s3m|xm|it file> [file ...]\n";
 }
@@ -2498,6 +2500,92 @@ int runRenderWav(
     return 0;
 }
 
+// Analysis only: renders the adaptive preview of a song (the same pieces the
+// app plays) stitched into one 32 kHz stereo WAV. Nothing is exported, and the
+// ARAM budget does not limit the preview.
+int runRenderPreviewWav(
+    const std::string& songPath,
+    const std::string& wavPath
+) {
+    constexpr int sampleRate = 32'000;
+    midi2spc::OptimizerConfig config;
+    applyCliOverrides(config);
+    const midi2spc::SongIR song =
+        midi2spc::loadSongAsSongIR(songPath, config);
+    const std::int64_t duration = song.duration_ticks;
+    const std::vector<midi2spc::PreviewSegment> segments =
+        midi2spc::compilePreviewSegments(
+            song,
+            0,
+            duration,
+            config,
+            bundledPackBank()
+        );
+
+    std::vector<short> stitched;
+    std::size_t fitted = 0;
+    std::size_t placeholder = 0;
+    for (const midi2spc::PreviewSegment& segment : segments) {
+        fitted += segment.fittedSamples ? 1 : 0;
+        placeholder += segment.placeholder ? 1 : 0;
+        std::cout << "  segment " << std::fixed << std::setprecision(2)
+                  << segment.startSeconds << " s - " << segment.endSeconds
+                  << " s" << (segment.fittedSamples ? " (lowered samples)" : "")
+                  << (segment.placeholder ? " (placeholder)" : "")
+                  << (segment.silent ? " (silent)" : "") << '\n';
+        if (segment.silent) {
+            const midi2spc::PreviewKeepWindow keep =
+                midi2spc::previewKeepWindow(segment, sampleRate);
+            stitched.insert(stitched.end(), 2 * keep.frames, static_cast<short>(0));
+            continue;
+        }
+        const double renderSeconds = std::max(
+            0.02,
+            segment.renderEndSeconds - segment.renderStartSeconds
+        );
+        const auto frames = static_cast<std::size_t>(
+            std::ceil(renderSeconds * sampleRate)
+        );
+        SNES_SPC* emulator = spc_new();
+        if (emulator == nullptr ||
+            spc_load_spc(
+                emulator,
+                segment.spc.data(),
+                static_cast<long>(segment.spc.size())
+            ) != nullptr) {
+            if (emulator != nullptr) {
+                spc_delete(emulator);
+            }
+            std::cerr << "Could not load a preview segment\n";
+            return 1;
+        }
+        spc_clear_echo(emulator);
+        std::vector<short> piece(frames * 2);
+        spc_play(emulator, static_cast<int>(piece.size()), piece.data());
+        spc_delete(emulator);
+        // Only the window belongs to this segment; the lead-in and tail
+        // overlap the neighbouring segments.
+        const midi2spc::PreviewKeepWindow keep =
+            midi2spc::previewKeepWindow(segment, sampleRate);
+        const std::size_t from = std::min(keep.offsetFrames, frames);
+        const std::size_t count = std::min(keep.frames, frames - from);
+        stitched.insert(
+            stitched.end(),
+            piece.begin() + static_cast<std::ptrdiff_t>(2 * from),
+            piece.begin() + static_cast<std::ptrdiff_t>(2 * (from + count))
+        );
+    }
+
+
+    writeStereoWav(wavPath, stitched, sampleRate);
+    std::cout << "Preview of " << songPath << ": " << segments.size()
+              << " segments (" << fitted << " with lowered samples, "
+              << placeholder << " placeholder), "
+              << static_cast<double>(stitched.size()) / 2.0 / sampleRate
+              << " s written to " << wavPath << '\n';
+    return 0;
+}
+
 int main(int argc, char** argv) {
     bool show_stats = false;
     bool show_budget = false;
@@ -2511,6 +2599,7 @@ int main(int argc, char** argv) {
     std::string dumpTrackerPath;
     std::string dumpTrackerSamplesPath;
     std::string dumpTrackerIrPath;
+    std::string renderPreviewWavPath;
     midi2spc::SoundFontConversionOptions convertOptions;
     std::string soundFontPath;
     std::string renderPrefix;
@@ -2597,6 +2686,12 @@ int main(int argc, char** argv) {
                 return 2;
             }
             dumpTrackerSamplesPath = argv[++index];
+        } else if (argument == "--render-preview-wav") {
+            if (index + 1 >= argc) {
+                std::cerr << "--render-preview-wav needs an output .wav\n";
+                return 2;
+            }
+            renderPreviewWavPath = argv[++index];
         } else if (argument == "--dump-tracker-ir") {
             if (index + 1 >= argc) {
                 std::cerr << "--dump-tracker-ir needs a file\n";
@@ -2669,6 +2764,21 @@ int main(int argc, char** argv) {
     }
     if (!dumpTrackerIrPath.empty()) {
         return runDumpTrackerIr(dumpTrackerIrPath);
+    }
+    if (!renderPreviewWavPath.empty()) {
+        if (midi_paths.size() != 1) {
+            std::cerr << "--render-preview-wav needs one song file\n";
+            return 2;
+        }
+        try {
+            return runRenderPreviewWav(
+                midi_paths.front(),
+                renderPreviewWavPath
+            );
+        } catch (const std::exception& error) {
+            std::cerr << error.what() << '\n';
+            return 1;
+        }
     }
 
     if (!convertFontPath.empty()) {
