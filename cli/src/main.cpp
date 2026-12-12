@@ -505,6 +505,11 @@ void printConversionReport(
     if (report.hitTickLimit) {
         warnings.push_back("Unrolling stopped at the tick limit; the song is cut short");
     }
+    if (report.noPlayableOrder) {
+        warnings.push_back(
+            "The order list has no playable pattern (only skip or end markers); "
+            "the module plays nothing, as in libxmp");
+    }
     for (const std::string& effect : report.unsupportedEffects) {
         warnings.push_back("Not modelled: " + effect);
     }

@@ -101,6 +101,7 @@ struct Voice {
     int freqSlide = 0;         // period units per tick
     int volSlide = 0;
     int panSlide = 0;
+    int finetune = 0;          // tuning in effect, 1/128 semitone (E5x)
     int portaSpeed = 0;        // tone portamento, period units per tick
     int arpSize = 0;
     int arp[3] = {0, 0, 0};
@@ -132,6 +133,8 @@ struct ChannelState {
     int masterMem = 0;         // IT Nxx memory
     int masterSlide = 0;       // IT Nxx per-tick slide, applied after tick 0
     int voice = -1;            // current voice, -1 = none
+    bool finetuneSet = false;  // E5x since the last note start
+    int finetune = 0;          // E5x finetune, 1/128 semitone
     int loopRow = 0;           // E60 row
     int loopCount = 0;         // E6x passes left
     int freqMem = 0;
@@ -155,6 +158,7 @@ struct NoteTarget {
     int instrument = -1;
     int sample = -1;
     int playedKey = 0;
+    int subFinetune = 0;       // sub-instrument's own finetune, 1/128 semitone
     // Key of the reference period: the played key with the sub-instrument's
     // own tuning, which is in c5Speed. Slides are measured from it.
     double refKey = 60.0;
@@ -167,6 +171,16 @@ double periodFor(bool linear, double key) {
         return (240.0 - key) * 16.0;
     }
     return kAmigaPeriodBase * std::pow(2.0, -key / 12.0);
+}
+
+// Moves a period by `semitones` (positive = higher pitch). The sample rate
+// already holds the sub-instrument's tuning, so a channel finetune change is
+// a shift of the voice's period.
+double shiftPeriod(bool linear, double period, double semitones) {
+    if (linear) {
+        return period - semitones * 16.0;
+    }
+    return period * std::pow(2.0, -semitones / 12.0);
 }
 
 // Cents from the reference period up to `period` (positive = higher pitch).
@@ -471,10 +485,12 @@ UnrolledTracker Unroller::run() {
             row = 0;
         }
         if (order >= orders.size()) {
+            stats_.noPlayableOrder = stats_.rowsPlayed == 0;
             break;
         }
         const int pattern = orders[order];
         if (pattern < 0 || pattern >= static_cast<int>(patterns.size())) {
+            stats_.noPlayableOrder = stats_.rowsPlayed == 0;
             break;   // 0xFF or an invalid entry ends the song
         }
         const Pattern& current = patterns[static_cast<std::size_t>(pattern)];
@@ -793,7 +809,11 @@ void Unroller::noteAndEffects(int c) {
                 NoteTarget target;
                 if (resolveNote(ch.instrument, key, target)) {
                     Voice& voice = voices_[static_cast<std::size_t>(v)];
-                    voice.portaTarget = periodFor(linear_, target.refKey);
+                    const int finetune = ch.finetuneSet ? ch.finetune : target.subFinetune;
+                    voice.portaTarget = shiftPeriod(
+                        linear_,
+                        periodFor(linear_, target.refKey),
+                        (finetune - target.subFinetune) / 128.0);
                     voice.portaActive = true;
                     if (ch.cell.instrument != 0) {
                         voice.vol = target.defaultVolume;
@@ -1108,6 +1128,22 @@ void Unroller::applyExtended(int c, int param) {
                 memoryOf(ch.fineVolMem, x);
             }
             break;
+        case fx::kExSetFinetune: {
+            // libxmp reads the nibble as a signed value in 1/128 semitone
+            // steps (-128..+112), the same reading as the MOD finetune.
+            const int finetune = static_cast<std::int8_t>(x << 4);
+            ch.finetuneSet = true;
+            ch.finetune = finetune;
+            if (v != nullptr) {
+                const double change = (finetune - v->finetune) / 128.0;
+                v->period = shiftPeriod(linear_, v->period, change);
+                if (v->portaActive) {
+                    v->portaTarget = shiftPeriod(linear_, v->portaTarget, change);
+                }
+                v->finetune = finetune;
+            }
+            break;
+        }
         case fx::kExRetrig:
         case fx::kExCut:
         case fx::kExDelay:
@@ -1179,6 +1215,7 @@ bool Unroller::resolveNote(int instrument, int key, NoteTarget& out) const {
     out.sample = sub.sampleIndex;
     out.playedKey = key + entry.transpose;
     out.refKey = out.playedKey + sub.transpose + sub.finetune / 128.0;
+    out.subFinetune = sub.finetune;
     out.defaultVolume = std::clamp(sub.defaultVolume, 0, kMaxVolume);
     out.policy = sub.voice;
     return true;
@@ -1199,6 +1236,8 @@ int Unroller::startNote(int c, int key, int offsetFrames) {
     if (!resolveNote(ch.instrument, key, target)) {
         return -1;
     }
+    // A new note takes the sample's tuning; E5x on the same row sets it after.
+    ch.finetuneSet = false;
     // Duplicate check first: other voices that match the new note's
     // instrument policy are cut, released or faded.
     if (target.policy.duplicateCheck != ir::DuplicateCheck::Off) {
@@ -1267,6 +1306,7 @@ int Unroller::startVoice(
     voice.master = ch.master;
     voice.refPeriod = periodFor(linear_, target.refKey);
     voice.period = voice.refPeriod;
+    voice.finetune = target.subFinetune;
     voice.vib = ch.vib;
     voice.vib.phase = 0;
     voice.trem = ch.trem;

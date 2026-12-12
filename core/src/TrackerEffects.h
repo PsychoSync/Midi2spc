@@ -62,6 +62,7 @@ inline constexpr std::uint8_t kFineVolSlideDown2 = 0xC3;
 inline constexpr std::uint8_t kExFinePortaUp = 0x1;
 inline constexpr std::uint8_t kExFinePortaDown = 0x2;
 inline constexpr std::uint8_t kExVibratoWave = 0x4;
+inline constexpr std::uint8_t kExSetFinetune = 0x5;
 inline constexpr std::uint8_t kExPatternLoop = 0x6;
 inline constexpr std::uint8_t kExTremoloWave = 0x7;
 inline constexpr std::uint8_t kExSetPan = 0x8;

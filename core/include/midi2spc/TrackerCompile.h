@@ -69,6 +69,7 @@ struct TrackerConversionReport {
     double maxPitchCents = 0.0;
     bool loopDetected = false;
     bool hitTickLimit = false;
+    bool noPlayableOrder = false;
 };
 
 struct TrackerCompileResult {

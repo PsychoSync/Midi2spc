@@ -40,6 +40,8 @@ struct UnrollStats {
     double maxPitchCents = 0.0;
     bool hitTickLimit = false;
     bool loopDetected = false;
+    // The order list has no playable pattern, so nothing plays (libxmp agrees).
+    bool noPlayableOrder = false;
     // Effects the unroller does not model, with the number of rows that used
     // them. Key: the libxmp effect code, or 0x100 + the extended code (E-effects).
     std::map<int, int> unsupportedEffects;

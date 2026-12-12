@@ -167,6 +167,7 @@ TrackerConversionReport buildReport(
     report.maxPitchCents = prepared.unrolled.stats.maxPitchCents;
     report.loopDetected = prepared.unrolled.stats.loopDetected;
     report.hitTickLimit = prepared.unrolled.stats.hitTickLimit;
+    report.noPlayableOrder = prepared.unrolled.stats.noPlayableOrder;
     for (const auto& [code, rows] : prepared.unrolled.stats.unsupportedEffects) {
         report.unsupportedEffects.push_back(
             describeEffect(code) + ": " + std::to_string(rows) + " rows"

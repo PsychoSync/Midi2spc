@@ -232,6 +232,38 @@ TEST_CASE("Portamento is exact in cents for Amiga and linear periods", "[tracker
     CHECK(linearPitch[1]->value == 200);
 }
 
+TEST_CASE("An order list with no playable pattern plays nothing and says so", "[tracker][unroller]") {
+    Pattern pattern = makePattern(2, 1);
+    cellAt(pattern, 1, 0, 0) = noteCell();
+    const UnrolledTracker empty = unroll(
+        makeModule(ir::SourceFormat::It, 1, {pattern}, {0xFF}));
+    CHECK(empty.stats.noPlayableOrder);
+    CHECK(empty.stats.rowsPlayed == 0);
+    CHECK(eventsOf(empty.song, ir::EventKind::NoteOn).empty());
+
+    const UnrolledTracker played = unroll(
+        makeModule(ir::SourceFormat::It, 1, {pattern}, {0}));
+    CHECK(!played.stats.noPlayableOrder);
+}
+
+TEST_CASE("Set finetune (E5x) shifts the sounding note by its change", "[tracker][unroller]") {
+    // Finetune is a signed nibble in 1/128 semitone steps (libxmp):
+    // 0x4 -> +64 = +0.5 semitone = +50 cents; 0xC -> -64 = -50 cents.
+    Pattern pattern = makePattern(3, 1);
+    cellAt(pattern, 1, 0, 0) = noteCell();
+    cellAt(pattern, 1, 1, 0).effect = 0x0E;
+    cellAt(pattern, 1, 1, 0).effectParam = 0x54;
+    cellAt(pattern, 1, 2, 0).effect = 0x0E;
+    cellAt(pattern, 1, 2, 0).effectParam = 0x5C;
+    const UnrolledTracker unrolled = unroll(
+        makeModule(ir::SourceFormat::Mod, 1, {pattern}, {0}));
+    const auto pitch = eventsOf(unrolled.song, ir::EventKind::Pitch);
+    REQUIRE(!pitch.empty());
+    CHECK(unrolled.stats.unsupportedEffects.count(0x105) == 0);
+    CHECK(pitch.front()->value == Catch::Approx(50).margin(1));
+    CHECK(pitch.back()->value == Catch::Approx(-50).margin(1));
+}
+
 TEST_CASE("Volume slide and note cut shape the volume events", "[tracker][unroller]") {
     Pattern pattern = makePattern(1, 1);
     cellAt(pattern, 1, 0, 0) = noteCell();
