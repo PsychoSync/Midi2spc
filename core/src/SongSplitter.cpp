@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <map>
+#include <utility>
 #include <vector>
 
 namespace midi2spc {
@@ -349,6 +351,50 @@ std::vector<SongSplitRange> SongSplitter::ranges(
     return result;
 }
 
+namespace {
+
+// Tracker songs keep pitch and level in controller events, and a window drops
+// the ones before its start. A track with a note sounding across the start
+// restates, at tick 0, the latest value of each controller it had there, so
+// the note keeps the pitch and level it has in the full song.
+void restateTrackerState(
+    const SongIR& song,
+    const SongSplitRange& range,
+    std::vector<ControllerEvent>& out
+) {
+    for (const Track& track : song.tracks) {
+        const bool sounding = std::any_of(
+            track.notes.begin(),
+            track.notes.end(),
+            [&](const Note& note) {
+                return note.start_tick < range.startTick &&
+                       note.start_tick + note.duration_ticks > range.startTick;
+            }
+        );
+        if (!sounding) {
+            continue;
+        }
+        std::map<std::pair<int, int>, const ControllerEvent*> latest;
+        for (const ControllerEvent& source : song.controller_events) {
+            if (source.track != track.index || source.tick >= range.startTick) {
+                continue;
+            }
+            const auto key = std::make_pair(source.channel, source.controller);
+            const auto found = latest.find(key);
+            if (found == latest.end() || source.tick >= found->second->tick) {
+                latest[key] = &source;
+            }
+        }
+        for (const auto& entry : latest) {
+            ControllerEvent restated = *entry.second;
+            restated.tick = 0;
+            out.push_back(restated);
+        }
+    }
+}
+
+} // namespace
+
 SongIR SongSplitter::slice(
     const SongIR& song,
     const SongSplitRange& range
@@ -396,6 +442,9 @@ SongIR SongSplitter::slice(
         sliced.tracks.push_back(std::move(track));
     }
     sliced.controller_events.clear();
+    if (song.source_format != ir::SourceFormat::Midi) {
+        restateTrackerState(song, range, sliced.controller_events);
+    }
     for (const ControllerEvent& source :
          song.controller_events) {
         if (source.tick < range.startTick ||

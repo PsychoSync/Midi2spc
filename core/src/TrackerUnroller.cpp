@@ -116,6 +116,9 @@ struct Voice {
     double refPeriod = 0.0;    // period of the struck key with sample tuning
     double period = 0.0;
     double portaTarget = 0.0;
+    // A tone portamento target has been set by a note. Until then a 3xx or 5xx
+    // has nothing to slide towards.
+    bool portaTargetSet = false;
     // Frames played from the sample's start, for one-shot samples, which end
     // when playback reaches their last frame.
     double position = 0.0;
@@ -732,6 +735,7 @@ Unroller::RowNext Unroller::playRow(
             current.freqSlide = 0;
             current.volSlide = 0;
             current.panSlide = 0;
+            current.portaActive = false;
             current.arpSize = 0;
             current.vibOn = false;
             current.tremOn = false;
@@ -838,6 +842,7 @@ void Unroller::noteAndEffects(int c) {
                         periodFor(linear_, target.refKey),
                         (finetune - target.subFinetune) / 128.0);
                     voice.portaActive = true;
+                    voice.portaTargetSet = true;
                     if (ch.cell.instrument != 0) {
                         voice.vol = target.defaultVolume;
                     }
@@ -923,6 +928,9 @@ void Unroller::applyEffect(int c, int code, int param) {
             memoryOf(ch.tonePortaMem, param);
             if (v != nullptr) {
                 v->portaSpeed = ch.tonePortaMem;
+                // A tone portamento slides only on the rows that carry it.
+                // libxmp and ProTracker stop it on the next row without 3xx.
+                v->portaActive = v->portaTargetSet;
             }
             break;
         case fx::kVibrato:
@@ -948,6 +956,7 @@ void Unroller::applyEffect(int c, int code, int param) {
         case fx::kToneVolSlide:
             if (v != nullptr) {
                 v->portaSpeed = ch.tonePortaMem;
+                v->portaActive = v->portaTargetSet;
             }
             applyVolumeSlide(v, memoryOf(ch.volMem, param));
             break;

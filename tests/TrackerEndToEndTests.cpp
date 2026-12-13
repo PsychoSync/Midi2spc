@@ -933,7 +933,7 @@ TEST_CASE("S3M tone portamento slides to its target without retriggering",
     Cell& slide = cellAt(pattern, 1, 1, 0);
     slide.note = 65;                // E-4, key 64
     slide.effect = 0x03;            // Gxx: tone portamento
-    slide.effectParam = 0x10;
+    slide.effectParam = 0x20;       // 32 units a tick, so the slide ends inside its row
     const TrackerModule module =
         makeModule(ir::SourceFormat::S3m, 1, {pattern}, {0});
 
@@ -1762,6 +1762,52 @@ TEST_CASE("A preview piece keeps only its own window of the overlapping render",
     // A window that starts at the render start keeps from the first frame.
     piece.renderStartSeconds = piece.startSeconds;
     CHECK(midi2spc::previewKeepWindow(piece, 32'000).offsetFrames == 0);
+}
+
+TEST_CASE("A tracker window restates the pitch and level of a note sounding across its start",
+          "[tracker][split]") {
+    // Pitch bend and level are controller events, and a window drops the ones
+    // before its start. A tracker window restates them at tick 0 for a note
+    // that is still sounding there, and a MIDI window does not need to.
+    midi2spc::SongIR song;
+    song.source_format = midi2spc::ir::SourceFormat::Xm;
+    song.duration_ticks = 200;
+    midi2spc::Track track;
+    track.index = 0;
+    track.notes.push_back({0, 200, 60, 100, 0, 0});
+    song.tracks.push_back(track);
+    midi2spc::ControllerEvent bend;
+    bend.track = 0;
+    bend.tick = 10;
+    bend.controller = 128;  // the pitch-bend controller IrLowering writes
+    bend.value = 300;
+    bend.pitchBend = true;
+    midi2spc::ControllerEvent level;
+    level.track = 0;
+    level.tick = 20;
+    level.controller = midi2spc::kTrackerStereoController;
+    level.value = 42 * 256 + 64;
+    song.controller_events = {bend, level};
+
+    midi2spc::SongSplitRange range;
+    range.startTick = 50;
+    range.endTick = 100;
+    const midi2spc::SongIR sliced = midi2spc::SongSplitter::slice(song, range);
+    bool bendRestated = false;
+    bool levelRestated = false;
+    for (const midi2spc::ControllerEvent& event : sliced.controller_events) {
+        if (event.tick != 0) {
+            continue;
+        }
+        bendRestated = bendRestated || (event.pitchBend && event.value == 300);
+        levelRestated = levelRestated || event.controller == midi2spc::kTrackerStereoController;
+    }
+    CHECK(bendRestated);
+    CHECK(levelRestated);
+
+    song.source_format = midi2spc::ir::SourceFormat::Midi;
+    const midi2spc::SongIR midiSlice = midi2spc::SongSplitter::slice(song, range);
+    CHECK(midiSlice.controller_events.empty());
 }
 
 TEST_CASE("A song without notes is one silent preview segment of its full length",

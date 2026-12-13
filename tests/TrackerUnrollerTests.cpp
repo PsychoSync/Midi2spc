@@ -232,6 +232,26 @@ TEST_CASE("Portamento is exact in cents for Amiga and linear periods", "[tracker
     CHECK(linearPitch[1]->value == 200);
 }
 
+TEST_CASE("A tone portamento slides only on the rows that carry it", "[tracker][unroller]") {
+    // Row 1's 3xx moves 32 linear units per tick towards the note an octave up,
+    // which is 192 units, so it stops after five ticks. Row 2 has no 3xx, so
+    // the pitch holds from tick 12 on, as libxmp holds it.
+    Pattern pattern = makePattern(3, 1);
+    cellAt(pattern, 1, 0, 0) = noteCell(60);
+    cellAt(pattern, 1, 1, 0) = noteCell(72);
+    cellAt(pattern, 1, 1, 0).effect = 0x03;
+    cellAt(pattern, 1, 1, 0).effectParam = 0x20;
+    const UnrolledTracker unrolled = unroll(
+        makeModule(ir::SourceFormat::Xm, 1, {pattern}, {0}));
+    const auto pitches = eventsOf(unrolled.song, ir::EventKind::Pitch);
+    REQUIRE(!pitches.empty());
+    for (const ir::Event* pitch : pitches) {
+        CHECK(pitch->tick < 12);
+    }
+    // Five steps of 32 units is 160 units, 10 semitones, or 1000 cents.
+    CHECK(pitches.back()->value == 1000);
+}
+
 TEST_CASE("An order list with no playable pattern plays nothing and says so", "[tracker][unroller]") {
     Pattern pattern = makePattern(2, 1);
     cellAt(pattern, 1, 0, 0) = noteCell();

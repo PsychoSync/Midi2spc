@@ -239,11 +239,12 @@ TEST_CASE("A tracker note keeps off a channel whose fade tail is still ringing",
     CHECK(later->channel != first->channel);
 }
 
-TEST_CASE("A tracker note reusing a just-released channel waits out the key-off",
+TEST_CASE("A tracker note reusing a just-released channel starts on its tick and ends the old note a tick early",
           "[voice][tracker][reuse]") {
     // Eight notes end at tick 24 on eight channels. The ninth note starts at
-    // 24, so every free channel was released just now and must wait out its
-    // key-off before it can take one.
+    // 24 on one of them. Its previous note ends a tick earlier, so the key-off
+    // finishes its release before the newcomer, and the newcomer keeps its
+    // exact onset instead of waiting a tick.
     midi2spc::SongIR song = trackerSongForAllocation(8);
     song.duration_ticks = 48;
     for (int track = 0; track < 8; ++track) {
@@ -261,8 +262,16 @@ TEST_CASE("A tracker note reusing a just-released channel waits out the key-off"
         [](const midi2spc::AllocatedVoice& voice) { return voice.pitch == 72; }
     );
     REQUIRE(ninth != result.allocations.end());
-    CHECK(ninth->startTick > 24);
-    CHECK(ninth->startTick < 48);
+    CHECK(ninth->startTick == 24);
+    const auto previous = std::find_if(
+        result.allocations.begin(),
+        result.allocations.end(),
+        [&](const midi2spc::AllocatedVoice& voice) {
+            return voice.channel == ninth->channel && voice.startTick == 0;
+        }
+    );
+    REQUIRE(previous != result.allocations.end());
+    CHECK(previous->durationTicks == 23);
 }
 
 TEST_CASE("A pattern channel returns to its home voice on each repeat",

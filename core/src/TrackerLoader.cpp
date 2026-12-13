@@ -148,12 +148,16 @@ bool linearFrequencyFlag(const std::string& path, ir::SourceFormat format) {
 bool s3mVolumeSlidesEveryFrame(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
     in.seekg(38);
-    unsigned char bytes[2] = {0, 0};
-    in.read(reinterpret_cast<char*>(bytes), 2);
+    // Flags (0x26) and the tracker version (0x28). libxmp slides volume on
+    // every frame for the ST3 volume flag and for ST3.00 files (0x1300).
+    unsigned char bytes[4] = {0, 0, 0, 0};
+    in.read(reinterpret_cast<char*>(bytes), 4);
     if (!in) {
         throw std::runtime_error("Tracker header truncated: " + path);
     }
-    return ((bytes[0] | (bytes[1] << 8)) & 0x40) != 0;
+    const unsigned flags = bytes[0] | (bytes[1] << 8);
+    const unsigned version = bytes[2] | (bytes[3] << 8);
+    return (flags & 0x40) != 0 || version == 0x1300;
 }
 
 std::string fixedString(const char* text, std::size_t size) {

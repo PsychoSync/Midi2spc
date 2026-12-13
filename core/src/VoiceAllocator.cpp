@@ -97,9 +97,11 @@ bool hasLowerPriority(
 // attack). Stealing it there drops the hit, so it is protected while any other
 // voice can be stolen instead.
 constexpr double kOneShotAttackMilliseconds = 60.0;
-// A tracker note that reuses an S-DSP channel waits until the previous voice's
-// key-off has finished its release. KON restarts the envelope, so starting
-// earlier cuts the old sound in one step.
+// A tracker note that reuses an S-DSP channel must not start until the previous
+// voice's key-off has finished its release. KON restarts the envelope, so
+// starting earlier cuts the old sound in one step. When the reuse falls on the
+// tick that voice ended, the voice is ended a tick early instead of delaying
+// the newcomer.
 constexpr double kTrackerReuseGapMilliseconds = 8.0;
 // A channel is still ringing out for as long as its last note's release
 // lasts, up to this cap. Tracker notes take a quieter free channel first when
@@ -410,6 +412,10 @@ VoiceAllocationResult VoiceAllocator::allocate(
     // Tracker songs: whether a voice's last release carries a tail (a fade or
     // envelope decay). A plain key-off is silent within milliseconds.
     std::array<bool, 8> releasedWithTail{};
+    // Tracker songs: index in result.allocations of the voice that last sounded
+    // on each channel, so a reuse at its release tick can end it a tick early.
+    std::array<std::size_t, 8> channelAllocation{};
+    channelAllocation.fill(std::numeric_limits<std::size_t>::max());
     // Tracker songs: how long that tail sounds after release, in milliseconds.
     std::array<double, 8> releasedTailMilliseconds{};
     // Tracker songs: each pattern channel has a home voice, ranked by its note
@@ -446,13 +452,41 @@ VoiceAllocationResult VoiceAllocator::allocate(
         std::int64_t tick,
         std::int64_t end
     ) -> std::int64_t {
-        const std::int64_t released =
-            releasedAt[static_cast<std::size_t>(channel)];
+        const std::size_t index = static_cast<std::size_t>(channel);
+        const std::int64_t released = releasedAt[index];
         if (!trackerSong || released < 0 || released > tick) {
             return tick;
         }
         const double releasedMilliseconds =
             trackerMilliseconds(source, released);
+        const double nowMilliseconds = trackerMilliseconds(source, tick);
+        if (nowMilliseconds - releasedMilliseconds >=
+            kTrackerReuseGapMilliseconds) {
+            return tick;
+        }
+        // The previous note is a plain key-off, so ending it a tick early
+        // leaves the full gap while the newcomer starts on its exact tick.
+        // Delaying the newcomer by a tick instead smears fast retriggers.
+        if (!releasedWithTail[index] &&
+            channelAllocation[index] < result.allocations.size()) {
+            std::int64_t cut = tick;
+            do {
+                --cut;
+            } while (cut > 0 &&
+                     nowMilliseconds - trackerMilliseconds(source, cut) <
+                         kTrackerReuseGapMilliseconds);
+            AllocatedVoice& previous =
+                result.allocations[channelAllocation[index]];
+            if (cut > previous.startTick) {
+                previous.durationTicks = std::min(
+                    previous.durationTicks,
+                    cut - previous.startTick
+                );
+                releasedAt[index] = cut;
+                ++result.truncatedNoteCount;
+                return tick;
+            }
+        }
         std::int64_t start = released;
         while (start < end &&
                trackerMilliseconds(source, start) -
@@ -715,6 +749,8 @@ VoiceAllocationResult VoiceAllocator::allocate(
                 allocation.isOneShot = incoming.note.is_one_shot;
                 allocation.echoSend = incoming.note.echo_send;
                 allocation.pan = incoming.note.pan;
+                channelAllocation[static_cast<std::size_t>(channel)] =
+                    result.allocations.size();
                 result.allocations.push_back(allocation);
             }
             continue;
@@ -862,6 +898,8 @@ VoiceAllocationResult VoiceAllocator::allocate(
         allocation.isNnaTail = incoming.note.is_nna_tail;
         allocation.isOneShot = incoming.note.is_one_shot;
         allocation.echoSend = incoming.note.echo_send;
+        channelAllocation[static_cast<std::size_t>(channel)] =
+            result.allocations.size();
         result.allocations.push_back(allocation);
     }
 
