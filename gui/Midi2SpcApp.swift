@@ -2687,7 +2687,7 @@ final class AppState: ObservableObject {
         )
         window.isReleasedWhenClosed = true
         window.title =
-            "Midi2Spc — Part \(part.partIndex)"
+            "Midi2spc — Part \(part.partIndex)"
         window.contentViewController =
             NSHostingController(
                 rootView:
@@ -7490,7 +7490,7 @@ struct ContentView: View {
             delegate: MidiDropDelegate(appState: appState)
         )
         .alert(
-            "Midi2Spc",
+            "Midi2spc",
             isPresented: Binding(
                 get: { appState.alertMessage != nil },
                 set: { isPresented in
@@ -7737,7 +7737,7 @@ struct Midi2SpcApp: App {
 
     var body: some Scene {
         WindowGroup(
-            "Midi2Spc",
+            "Midi2spc",
             id: "midi-project"
         ) {
             ProjectWindowView()

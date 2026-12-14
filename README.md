@@ -41,7 +41,7 @@ cmake --build build --parallel --config Release
 ```
 
 On macOS, the Xcode generator builds `core`, `cli`, `tests`, and the
-`Midi2SpcApp.app` bundle. Without the Xcode generator, CMake builds the existing
+`Midi2spc.app` bundle. Without the Xcode generator, CMake builds the existing
 command-line and test targets only. The first configure fetches and builds
 libxmp 4.7.4 (`cmake/Libxmp.cmake`), so it needs network access.
 
@@ -228,7 +228,7 @@ keyed by level, so an export reuses only entries made at its own setting.
 
 ## Bundled AddmusicK samples
 
-`Midi2SpcApp.app` bundles 651 BRR samples under
+`Midi2spc.app` bundles 651 BRR samples under
 `Contents/Resources/BRR_samples_pack`. AddmusicK files are read without
 re-encoding: the two-byte little-endian loop offset is removed from the SPC
 payload, while ADSR1, ADSR2, GAIN, tuning, and subtuning are imported from the
@@ -568,5 +568,5 @@ ctest --test-dir build -C Release --output-on-failure
 Open the app directly from Xcode or launch:
 
 ```sh
-open build/gui/Release/Midi2SpcApp.app
+open build/gui/Release/Midi2spc.app
 ```

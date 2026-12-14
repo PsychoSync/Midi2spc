@@ -15,7 +15,8 @@ set_source_files_properties(Resources/AppIcon.icns PROPERTIES
 set_target_properties(Midi2SpcApp PROPERTIES
     BUNDLE TRUE
     MACOSX_BUNDLE TRUE
-    MACOSX_BUNDLE_BUNDLE_NAME "Midi2Spc"
+    OUTPUT_NAME "Midi2spc"
+    MACOSX_BUNDLE_BUNDLE_NAME "Midi2spc"
     MACOSX_BUNDLE_GUI_IDENTIFIER "com.psychosync.midi2spc"
     MACOSX_BUNDLE_ICON_FILE "AppIcon"
     MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist"

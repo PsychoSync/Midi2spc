@@ -88,7 +88,7 @@ if(APPLE AND CMAKE_GENERATOR MATCHES "Xcode|Ninja")
     add_subdirectory(gui)
 elseif(APPLE)
     message(STATUS
-        "Midi2SpcApp will be built by an Xcode or Ninja CMake generator; "
+        "Midi2spc.app will be built by an Xcode or Ninja CMake generator; "
         "configure with -G Xcode for the native macOS application."
     )
 endif()
