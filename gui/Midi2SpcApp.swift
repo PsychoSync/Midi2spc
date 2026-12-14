@@ -798,6 +798,12 @@ final class AppState: ObservableObject {
     private var previewPcm: Data?
     private var originalPreviewPcm: Data?
     private var compactedPreviewPcm: Data?
+    // Live SPC monitor: the compiled segments for the analysis they were built from, and the running playback.
+    private var liveProgram: Midi2SpcLiveProgram?
+    private var liveProgramSource: Midi2SpcAnalysis?
+    private var livePlayback: Midi2SpcLivePlayback?
+    private var liveSourceNode: AVAudioSourceNode?
+    private var liveTimer: Timer?
     private var previewOffsetFrames = 0
     private var previewStartedAt = 0.0
     private var analysisRevision = 0
@@ -2763,29 +2769,18 @@ final class AppState: ObservableObject {
         mutedVoices.reduce(0) { $0 | (1 << $1) }
     }
 
-    /// Mutes or unmutes one S-DSP voice. While the SPC monitor plays, playback resumes at the same position.
+    /// Mutes or unmutes one S-DSP voice. The change reaches the running SPC monitor without restarting it.
     func toggleVoiceMute(_ voice: Int) {
         guard (0..<8).contains(voice),
               previewMonitorMode == .compacted else {
             return
         }
-        let position = currentPreviewFrame()
-        let wasPlaying =
-            isPreviewPlaying &&
-            playingTrackIndex == nil
         if mutedVoices.contains(voice) {
             mutedVoices.remove(voice)
         } else {
             mutedVoices.insert(voice)
         }
-        compactedPreviewPcm = nil
-        if wasPlaying {
-            stopPreview()
-            startPreview(
-                trackIndex: nil,
-                fromFrame: position
-            )
-        }
+        livePlayback?.setMutedVoices(mutedVoiceMask)
     }
 
     func setMonitorMode(
@@ -2819,6 +2814,14 @@ final class AppState: ObservableObject {
 
         stopPreview()
         previewLoadRevision += 1
+        if trackIndex == nil && previewMonitorMode == .compacted {
+            startLivePreview(
+                analysis: analysis,
+                revision: previewLoadRevision,
+                fromFrame: fromFrame
+            )
+            return
+        }
         let requestRevision =
             previewLoadRevision
         // Full-song playback begins at the S-DSP start cursor unless a position is given.
@@ -2938,6 +2941,138 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Plays the SPC monitor live. Voice mutes reach the running emulator, so the song keeps playing through them.
+    private func startLivePreview(
+        analysis: Midi2SpcAnalysis,
+        revision: Int,
+        fromFrame: Int?
+    ) {
+        let startFrame =
+            fromFrame
+            ?? Int(min(max(0, playbackStartSeconds), analysis.durationSeconds) * 32_000)
+        let cachedProgram =
+            liveProgramSource === analysis ? liveProgram : nil
+        let mask = mutedVoiceMask
+        isPreviewLoading = true
+        SessionLog.shared.log("preview", "start requested, mode \(PreviewMonitorMode.compacted.rawValue) (live)")
+        Task.detached {
+            do {
+                let program =
+                    try cachedProgram
+                    ?? Midi2SpcBridge.prepareLivePreview(from: analysis)
+                guard let playback = Midi2SpcLivePlayback(
+                    program: program,
+                    startFrame: startFrame,
+                    mutedVoices: mask
+                ) else {
+                    throw NSError(
+                        domain: "Midi2SpcPreview",
+                        code: 4,
+                        userInfo: [
+                            NSLocalizedDescriptionKey:
+                                "Unable to start the SPC preview."
+                        ]
+                    )
+                }
+                // Fills the ring before the audio engine starts, so playback begins without an underrun.
+                playback.start()
+                await MainActor.run {
+                    guard revision == self.previewLoadRevision else {
+                        playback.stop()
+                        return
+                    }
+                    self.isPreviewLoading = false
+                    self.liveProgram = program
+                    self.liveProgramSource = analysis
+                    self.playingTrackIndex = nil
+                    self.playingSplitPartIndex = nil
+                    self.livePlayback = playback
+                    do {
+                        try self.attachLiveSource(playback)
+                        self.isPreviewPlaying = true
+                        self.startLiveTimer()
+                    } catch {
+                        self.stopPreview()
+                        self.alertMessage = error.localizedDescription
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    guard revision == self.previewLoadRevision else {
+                        return
+                    }
+                    self.isPreviewLoading = false
+                    self.alertMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func attachLiveSource(
+        _ playback: Midi2SpcLivePlayback
+    ) throws {
+        guard
+            let format = AVAudioFormat(
+                commonFormat: .pcmFormatFloat32,
+                sampleRate: 32_000,
+                channels: 2,
+                interleaved: false
+            )
+        else {
+            throw NSError(
+                domain: "Midi2SpcPreview",
+                code: 3,
+                userInfo: [
+                    NSLocalizedDescriptionKey:
+                        "Unable to create the preview audio format."
+                ]
+            )
+        }
+        if let previous = liveSourceNode {
+            previewEngine.detach(previous)
+        }
+        previewPlayer.stop()
+        let node = AVAudioSourceNode(format: format) { _, _, frameCount, audioBufferList in
+            let buffers = UnsafeMutableAudioBufferListPointer(audioBufferList)
+            guard buffers.count >= 2,
+                  let left = buffers[0].mData?.assumingMemoryBound(to: Float.self),
+                  let right = buffers[1].mData?.assumingMemoryBound(to: Float.self)
+            else {
+                return noErr
+            }
+            playback.renderLeft(left, right: right, frames: Int(frameCount))
+            return noErr
+        }
+        previewEngine.attach(node)
+        previewEngine.connect(
+            node,
+            to: previewEngine.mainMixerNode,
+            format: format
+        )
+        liveSourceNode = node
+        if !previewEngine.isRunning {
+            try previewEngine.start()
+        }
+    }
+
+    /// Stops the live playback when the song has played through.
+    private func startLiveTimer() {
+        liveTimer?.invalidate()
+        liveTimer = Timer.scheduledTimer(
+            withTimeInterval: 0.25,
+            repeats: true
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self,
+                      let playback = self.livePlayback,
+                      playback.finished else {
+                    return
+                }
+                self.stopPreview()
+            }
+        }
+    }
+
     private func schedulePcm(
         _ pcm: Data,
         fromFrame offset: Int
@@ -3027,6 +3162,9 @@ final class AppState: ObservableObject {
     private func currentPreviewFrame() -> Int {
         guard isPreviewPlaying else {
             return 0
+        }
+        if let livePlayback {
+            return livePlayback.positionFrames
         }
         let elapsed =
             ProcessInfo.processInfo.systemUptime -
@@ -3136,6 +3274,14 @@ final class AppState: ObservableObject {
         }
         previewLoadRevision += 1
         isPreviewLoading = false
+        liveTimer?.invalidate()
+        liveTimer = nil
+        if let node = liveSourceNode {
+            previewEngine.detach(node)
+            liveSourceNode = nil
+        }
+        livePlayback?.stop()
+        livePlayback = nil
         previewPlayer.stop()
         if previewEngine.isRunning {
             previewEngine.stop()

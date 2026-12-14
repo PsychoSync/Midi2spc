@@ -18,10 +18,13 @@
 #include "spc.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
+#include <memory>
+#include <thread>
 #include <system_error>
 #include <cmath>
 #include <map>
@@ -216,6 +219,313 @@ double sourceTickSeconds(
     }
     return seconds;
 }
+
+// A live SPC preview. The offline preview renders the song to a buffer. The live one runs the same
+// segments in real time: a background thread renders into a short ring that the audio callback drains,
+// so a voice mask change reaches the emulator without restarting playback.
+namespace {
+
+constexpr std::size_t kLiveRingFrames = 4'800;  // 150 ms at 32 kHz
+constexpr std::size_t kLiveChunkFrames = 256;
+
+struct LiveSegment {
+    std::vector<std::uint8_t> spc;
+    bool silent = false;
+    std::int64_t startFrame = 0;  // song frame where this segment's output begins
+    std::int64_t frames = 0;      // output frames
+    std::int64_t skipFrames = 0;  // frames the emulator runs before the output begins
+};
+
+struct LiveProgram {
+    std::vector<LiveSegment> segments;
+    std::int64_t totalFrames = 0;
+};
+
+class LivePlayer {
+public:
+    LivePlayer(
+        std::shared_ptr<const LiveProgram> program,
+        std::int64_t startFrame,
+        int mask
+    )
+        : program_(std::move(program)),
+          mask_(mask),
+          startFrame_(startFrame),
+          songPos_(startFrame),
+          ring_(kLiveRingFrames * 2, 0.0f) {
+        emulator_ = spc_new();
+    }
+
+    ~LivePlayer() {
+        stop();
+        if (emulator_ != nullptr) {
+            spc_delete(emulator_);
+        }
+    }
+
+    // Starts rendering and waits, up to two seconds, until the ring is half full.
+    void start() {
+        if (emulator_ == nullptr || program_->totalFrames <= startFrame_) {
+            producerDone_.store(true);
+            return;
+        }
+        running_.store(true);
+        producer_ = std::thread([this] { produceLoop(); });
+        const auto deadline =
+            std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (writeCount_.load() - readCount_.load() < kLiveRingFrames / 2 &&
+               !producerDone_.load() &&
+               std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+
+    void stop() {
+        running_.store(false);
+        if (producer_.joinable()) {
+            producer_.join();
+        }
+    }
+
+    void setMask(int mask) {
+        mask_.store(mask);
+    }
+
+    // Audio thread: copies rendered frames, or silence when the producer is behind.
+    void render(float* left, float* right, std::size_t frames) {
+        const std::size_t read = readCount_.load(std::memory_order_relaxed);
+        const std::size_t write = writeCount_.load(std::memory_order_acquire);
+        const std::size_t count = std::min(write - read, frames);
+        for (std::size_t index = 0; index < count; ++index) {
+            const std::size_t slot = (read + index) % kLiveRingFrames;
+            left[index] = ring_[2 * slot];
+            right[index] = ring_[2 * slot + 1];
+        }
+        for (std::size_t index = count; index < frames; ++index) {
+            left[index] = 0.0f;
+            right[index] = 0.0f;
+        }
+        readCount_.store(read + count, std::memory_order_release);
+        delivered_.fetch_add(static_cast<std::int64_t>(count));
+    }
+
+    std::int64_t position() const {
+        return startFrame_ + delivered_.load();
+    }
+
+    bool finished() const {
+        return producerDone_.load() &&
+               writeCount_.load() == readCount_.load();
+    }
+
+private:
+    void produceLoop() {
+        std::vector<float> left(kLiveChunkFrames);
+        std::vector<float> right(kLiveChunkFrames);
+        while (running_.load() && songPos_ < program_->totalFrames) {
+            const std::size_t write = writeCount_.load(std::memory_order_relaxed);
+            const std::size_t read = readCount_.load(std::memory_order_acquire);
+            if (kLiveRingFrames - (write - read) < kLiveChunkFrames) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                continue;
+            }
+            const std::size_t count = fill(left, right);
+            if (count == 0) {
+                break;
+            }
+            for (std::size_t index = 0; index < count; ++index) {
+                const std::size_t slot = (write + index) % kLiveRingFrames;
+                ring_[2 * slot] = left[index];
+                ring_[2 * slot + 1] = right[index];
+            }
+            writeCount_.store(write + count, std::memory_order_release);
+        }
+        producerDone_.store(true);
+    }
+
+    // Producer thread: renders up to kLiveChunkFrames frames of the song from songPos_.
+    std::size_t fill(std::vector<float>& left, std::vector<float>& right) {
+        const auto& segments = program_->segments;
+        std::size_t done = 0;
+        std::array<short, kLiveChunkFrames * 2> pcm{};
+        while (done < kLiveChunkFrames && songPos_ < program_->totalFrames) {
+            while (current_ < segments.size() &&
+                   songPos_ >= segments[current_].startFrame +
+                                   segments[current_].frames) {
+                ++current_;
+                loaded_ = false;
+            }
+            if (current_ >= segments.size()) {
+                break;
+            }
+            if (!loaded_) {
+                load(current_);
+            }
+            const LiveSegment& segment = segments[current_];
+            const std::int64_t end = segment.startFrame + segment.frames;
+            const std::size_t take = std::min<std::size_t>(
+                kLiveChunkFrames - done,
+                static_cast<std::size_t>(end - songPos_)
+            );
+            if (!segment.silent && emulatorReady_) {
+                applyMask();
+                if (spc_play(emulator_, static_cast<int>(take * 2), pcm.data()) == nullptr) {
+                    for (std::size_t index = 0; index < take; ++index) {
+                        left[done + index] = static_cast<float>(pcm[2 * index]) / 32'768.0f;
+                        right[done + index] = static_cast<float>(pcm[2 * index + 1]) / 32'768.0f;
+                    }
+                } else {
+                    for (std::size_t index = 0; index < take; ++index) {
+                        left[done + index] = 0.0f;
+                        right[done + index] = 0.0f;
+                    }
+                }
+            } else {
+                for (std::size_t index = 0; index < take; ++index) {
+                    left[done + index] = 0.0f;
+                    right[done + index] = 0.0f;
+                }
+            }
+            songPos_ += static_cast<std::int64_t>(take);
+            done += take;
+        }
+        return done;
+    }
+
+    // Loads a segment and runs its emulator to songPos_, so the output starts exactly there.
+    void load(std::size_t index) {
+        loaded_ = true;
+        emulatorReady_ = false;
+        const LiveSegment& segment = program_->segments[index];
+        if (segment.silent || emulator_ == nullptr) {
+            return;
+        }
+        if (spc_load_spc(
+                emulator_,
+                segment.spc.data(),
+                static_cast<long>(segment.spc.size())
+            ) != nullptr) {
+            return;
+        }
+        spc_clear_echo(emulator_);
+        emulatorReady_ = true;
+        appliedMask_ = -1;
+        std::int64_t skip = segment.skipFrames + (songPos_ - segment.startFrame);
+        constexpr std::int64_t kSkipChunk = 1 << 22;
+        while (skip > 0) {
+            const auto chunk = static_cast<int>(std::min(skip, kSkipChunk));
+            spc_skip(emulator_, chunk * 2);
+            skip -= chunk;
+        }
+    }
+
+    void applyMask() {
+        const int mask = mask_.load();
+        if (mask != appliedMask_) {
+            spc_mute_voices(emulator_, mask);
+            appliedMask_ = mask;
+        }
+    }
+
+    std::shared_ptr<const LiveProgram> program_;
+    SNES_SPC* emulator_ = nullptr;
+    std::thread producer_;
+    std::atomic<bool> running_{false};
+    std::atomic<bool> producerDone_{false};
+    std::atomic<int> mask_{0};
+    std::int64_t startFrame_ = 0;
+    // Producer-only state.
+    std::int64_t songPos_ = 0;
+    std::size_t current_ = 0;
+    bool loaded_ = false;
+    bool emulatorReady_ = false;
+    int appliedMask_ = -1;
+    // Shared with the audio thread through the ring.
+    std::vector<float> ring_;
+    std::atomic<std::size_t> writeCount_{0};
+    std::atomic<std::size_t> readCount_{0};
+    std::atomic<std::int64_t> delivered_{0};
+};
+
+} // namespace
+} // namespace
+
+@implementation Midi2SpcLiveProgram {
+    std::shared_ptr<const LiveProgram> _program;
+}
+
+- (instancetype)initWithProgram:(std::shared_ptr<const LiveProgram>)program {
+    self = [super init];
+    if (self != nil) {
+        _program = std::move(program);
+    }
+    return self;
+}
+
+- (NSInteger)totalFrames {
+    return _program ? static_cast<NSInteger>(_program->totalFrames) : 0;
+}
+
+- (std::shared_ptr<const LiveProgram>)program {
+    return _program;
+}
+
+@end
+
+@implementation Midi2SpcLivePlayback {
+    std::unique_ptr<LivePlayer> _player;
+}
+
+- (nullable instancetype)initWithProgram:(Midi2SpcLiveProgram *)program
+                             startFrame:(NSInteger)startFrame
+                            mutedVoices:(NSInteger)mutedVoices {
+    self = [super init];
+    if (self == nil || program == nil) {
+        return nil;
+    }
+    _player = std::make_unique<LivePlayer>(
+        program.program,
+        static_cast<std::int64_t>(std::max<NSInteger>(0, startFrame)),
+        static_cast<int>(mutedVoices)
+    );
+    return self;
+}
+
+- (void)start {
+    if (_player) {
+        _player->start();
+    }
+}
+
+- (void)stop {
+    if (_player) {
+        _player->stop();
+    }
+}
+
+- (void)setMutedVoices:(NSInteger)mutedVoices {
+    if (_player) {
+        _player->setMask(static_cast<int>(mutedVoices));
+    }
+}
+
+- (void)renderLeft:(float *)left right:(float *)right frames:(NSInteger)frames {
+    if (_player && frames > 0) {
+        _player->render(left, right, static_cast<std::size_t>(frames));
+    }
+}
+
+- (NSInteger)positionFrames {
+    return _player ? static_cast<NSInteger>(_player->position()) : 0;
+}
+
+- (BOOL)finished {
+    return _player ? _player->finished() : YES;
+}
+
+@end
+
+namespace {
 
 void appendAdaptivePreview(
     const midi2spc::SongIR& song,
@@ -1955,6 +2265,109 @@ void applySoundFontRow(
         writeToURL:url
           options:NSDataWritingAtomic
             error:error];
+}
+
++ (nullable Midi2SpcLiveProgram *)prepareLivePreviewFromAnalysis:
+        (Midi2SpcAnalysis *)analysis
+                                                            error:
+        (NSError **)error {
+    [self completeSpcDataForAnalysis:analysis];
+    constexpr double kRate = 32'000.0;
+    try {
+        auto program = std::make_shared<LiveProgram>();
+        if (analysis.compiledSpcData.length != 0x10200) {
+            midi2spc::OptimizerConfig config;
+            {
+                std::lock_guard lock(previewRegistryMutex);
+                const auto found =
+                    previewOptimizerRegistry.find(
+                        reinterpret_cast<std::uintptr_t>(
+                            (__bridge void*)analysis
+                        )
+                    );
+                if (found == previewOptimizerRegistry.end()) {
+                    throw std::runtime_error(
+                        "Preview settings for this analysis are no longer available"
+                    );
+                }
+                config = found->second;
+            }
+            const midi2spc::SongIR song =
+                midi2spc::loadSongAsSongIR(
+                    analysis.sourcePath.UTF8String,
+                    config
+                );
+            const std::vector<midi2spc::PreviewSegment> segments =
+                midi2spc::compilePreviewSegments(
+                    song,
+                    0,
+                    song.duration_ticks,
+                    config,
+                    bundledSampleBank()
+                );
+            // Each segment is rendered from its own start, and only its keep window is output, as the offline
+            // preview does. The emulator runs the lead-in (skipFrames) before the output begins.
+            for (const midi2spc::PreviewSegment& segment : segments) {
+                const midi2spc::PreviewKeepWindow keep =
+                    midi2spc::previewKeepWindow(segment, 32'000);
+                LiveSegment out;
+                out.startFrame = program->totalFrames;
+                if (segment.silent) {
+                    out.silent = true;
+                    out.frames = static_cast<std::int64_t>(keep.frames);
+                } else {
+                    const double duration =
+                        std::max(
+                            0.02,
+                            segment.renderEndSeconds -
+                                segment.renderStartSeconds
+                        );
+                    const auto rendered = static_cast<std::size_t>(
+                        std::ceil(duration * kRate)
+                    );
+                    const std::size_t from =
+                        std::min(keep.offsetFrames, rendered);
+                    const std::size_t count =
+                        std::min(keep.frames, rendered - from);
+                    out.spc = segment.spc;
+                    out.skipFrames = static_cast<std::int64_t>(from);
+                    out.frames = static_cast<std::int64_t>(count);
+                }
+                if (out.frames == 0) {
+                    continue;
+                }
+                program->totalFrames += out.frames;
+                program->segments.push_back(std::move(out));
+            }
+        } else {
+            // The full export image plays from its start, as renderPreviewFromAnalysis does.
+            LiveSegment out;
+            const double seconds =
+                std::max(1.0, analysis.durationSeconds + 0.5);
+            out.frames = static_cast<std::int64_t>(std::ceil(seconds * kRate));
+            const auto* bytes =
+                static_cast<const std::uint8_t*>(analysis.compiledSpcData.bytes);
+            out.spc.assign(bytes, bytes + analysis.compiledSpcData.length);
+            program->totalFrames = out.frames;
+            program->segments.push_back(std::move(out));
+        }
+        if (program->totalFrames == 0) {
+            throw std::runtime_error("No playable preview segments were produced");
+        }
+        return [[Midi2SpcLiveProgram alloc] initWithProgram:program];
+    } catch (const std::exception& exception) {
+        if (error != nil) {
+            *error = [NSError
+                errorWithDomain:@"Midi2SpcBridge"
+                code:11
+                userInfo:@{
+                    NSLocalizedDescriptionKey:
+                        [NSString stringWithUTF8String:
+                            exception.what()]
+                }];
+        }
+        return nil;
+    }
 }
 
 + (nullable NSData *)renderPreviewFromAnalysis:

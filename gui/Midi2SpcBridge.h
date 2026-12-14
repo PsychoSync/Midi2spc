@@ -278,7 +278,35 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, copy, readonly) NSArray<NSNumber *> *storedSampleRates;
 @end
 
+// The compiled segments of a song's SPC preview, built once per analysis.
+@interface Midi2SpcLiveProgram : NSObject
+// Song length in 32 kHz frames.
+@property(nonatomic, readonly) NSInteger totalFrames;
+@end
+
+// A real-time SPC preview from a frame. Renders on a background thread, so voice mutes take effect
+// without restarting the song.
+@interface Midi2SpcLivePlayback : NSObject
+- (nullable instancetype)initWithProgram:(Midi2SpcLiveProgram *)program
+                             startFrame:(NSInteger)startFrame
+                            mutedVoices:(NSInteger)mutedVoices;
+// Starts the background renderer and waits briefly for audio to be ready.
+- (void)start;
+- (void)stop;
+// Silences the S-DSP voices in the mask (bit n mutes voice n). Thread-safe.
+- (void)setMutedVoices:(NSInteger)mutedVoices;
+// For the audio thread: fills left and right with the next frames, or silence if rendering is behind.
+- (void)renderLeft:(float *)left right:(float *)right frames:(NSInteger)frames;
+// Song frame at the audio output.
+@property(nonatomic, readonly) NSInteger positionFrames;
+@property(nonatomic, readonly) BOOL finished;
+@end
+
 @interface Midi2SpcBridge : NSObject
++ (nullable Midi2SpcLiveProgram *)prepareLivePreviewFromAnalysis:
+        (Midi2SpcAnalysis *)analysis
+                                                            error:
+        (NSError **)error;
 + (nullable Midi2SpcAnalysis *)analyzeMIDIAtPath:(NSString *)path
                                            error:(NSError **)error;
 + (nullable Midi2SpcAnalysis *)analyzeMIDIAtPath:(NSString *)path
