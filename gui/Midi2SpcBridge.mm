@@ -1,5 +1,7 @@
 #import "Midi2SpcBridge.h"
 
+#include "midi2spc/AudioExport.h"
+#include "midi2spc/OriginalRender.h"
 #include "midi2spc/SongIR.h"
 #include "midi2spc/SongLoader.h"
 #include "midi2spc/TrackerCompile.h"
@@ -18,6 +20,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <system_error>
 #include <cmath>
@@ -543,6 +546,7 @@ void appendAdaptivePreview(
 @property(nonatomic, copy) NSString *soundFontName;
 @property(nonatomic) NSInteger soundFontPresetCount;
 @property(nonatomic, copy) NSArray<Midi2SpcSplitPart *> *splitParts;
+@property(nonatomic, copy) NSArray<NSNumber *> *storedSampleRates;
 @property(nonatomic, copy) NSArray<NSNumber *> *previewDisabledTrackIndices;
 @property(nonatomic, copy) NSArray<NSNumber *> *previewMutedDrumNotes;
 @property(nonatomic) BOOL previewDisableMelodicNotes;
@@ -1186,6 +1190,14 @@ void applySoundFontRow(
             compilation.exceedsMaxSampleCount;
         analysis.canExportSpc =
             compilation.canExportSpc;
+        {
+            NSMutableArray<NSNumber *> *rates = [NSMutableArray array];
+            for (const midi2spc::EmbeddedSample& sample :
+                 song.embedded_samples) {
+                [rates addObject:@(sample.sampleRate)];
+            }
+            analysis.storedSampleRates = rates;
+        }
         analysis.tempoBPM =
             song.tempo_events.empty()
                 ? 0.0
@@ -2077,6 +2089,85 @@ void applySoundFontRow(
 
     return [NSData dataWithBytes:pcm.data()
                           length:pcm.size() * sizeof(short)];
+}
+
++ (nullable NSData *)renderOriginalTrackerFromAnalysis:
+        (Midi2SpcAnalysis *)analysis
+                                                 error:
+        (NSError **)error {
+    try {
+        const std::vector<std::int16_t> pcm =
+            midi2spc::renderTrackerOriginal(
+                analysis.sourcePath.UTF8String,
+                32'000
+            );
+        if (pcm.empty()) {
+            throw std::runtime_error(
+                "The module has no audio to play."
+            );
+        }
+        return [NSData
+            dataWithBytes:pcm.data()
+                   length:pcm.size() * sizeof(std::int16_t)];
+    } catch (const std::exception& exception) {
+        if (error != nil) {
+            *error = [NSError
+                errorWithDomain:@"Midi2SpcBridge"
+                code:9
+                userInfo:@{
+                    NSLocalizedDescriptionKey:
+                        [NSString stringWithUTF8String:
+                            exception.what()]
+                }];
+        }
+        return nil;
+    }
+}
+
++ (BOOL)mp3EncoderAvailable {
+    return midi2spc::audio::mp3EncoderAvailable();
+}
+
++ (BOOL)writeAudioToURL:(NSURL *)url
+                    pcm:(NSData *)pcm
+                 format:(NSString *)format
+                  error:(NSError **)error {
+    try {
+        // Stereo 16-bit frames at the 32 kHz rate every render uses.
+        constexpr int kSampleRate = 32'000;
+        constexpr int kMp3KilobitsPerSecond = 256;
+        const std::size_t count = pcm.length / sizeof(std::int16_t);
+        std::vector<std::int16_t> samples(count);
+        std::memcpy(
+            samples.data(),
+            pcm.bytes,
+            count * sizeof(std::int16_t)
+        );
+        const std::string path = url.path.UTF8String;
+        if ([format isEqualToString:@"mp3"]) {
+            midi2spc::audio::writeMp3(
+                path,
+                samples,
+                kSampleRate,
+                kMp3KilobitsPerSecond
+            );
+        } else {
+            midi2spc::audio::writeWav(path, samples, kSampleRate);
+        }
+        return YES;
+    } catch (const std::exception& exception) {
+        if (error != nil) {
+            *error = [NSError
+                errorWithDomain:@"Midi2SpcBridge"
+                code:10
+                userInfo:@{
+                    NSLocalizedDescriptionKey:
+                        [NSString stringWithUTF8String:
+                            exception.what()]
+                }];
+        }
+        return NO;
+    }
 }
 
 + (nullable NSData *)renderOriginalPreviewFromAnalysis:

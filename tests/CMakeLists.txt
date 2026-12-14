@@ -26,6 +26,7 @@ add_executable(midi2spc_tests
     TrackerSamplePipelineTests.cpp
     TrackerUnrollerTests.cpp
     TrackerEndToEndTests.cpp
+    AudioExportTests.cpp
 )
 
 target_compile_definitions(midi2spc_tests

@@ -721,6 +721,36 @@ enum PreviewMonitorMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum AudioExportSource: String, CaseIterable, Identifiable {
+    case original
+    case spc
+    case both
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .original: return "Original (module or SoundFont render)"
+        case .spc: return "SPC converted"
+        case .both: return "Both (two files)"
+        }
+    }
+}
+
+enum AudioExportFormat: String, CaseIterable, Identifiable {
+    case wav
+    case mp3
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .wav: return "WAV (32 kHz, 16-bit stereo)"
+        case .mp3: return "MP3 (256 kbps, stereo)"
+        }
+    }
+}
+
 @MainActor
 final class AppState: ObservableObject {
     @Published var analysis: Midi2SpcAnalysis?
@@ -734,6 +764,7 @@ final class AppState: ObservableObject {
         }
     }
     @Published var isPreviewPlaying = false
+    @Published var showExportAudioSheet = false
     @Published var autoFitStatus = ""
     @Published var isPreviewLoading = false
     @Published var optimizer = OptimizerConfig()
@@ -2468,6 +2499,80 @@ final class AppState: ObservableObject {
         }
     }
 
+    func exportAudio(
+        source: AudioExportSource,
+        format: AudioExportFormat
+    ) {
+        guard let analysis else {
+            alertMessage = "Open a MIDI file or module before exporting audio."
+            return
+        }
+        if format == .mp3, !Midi2SpcBridge.mp3EncoderAvailable() {
+            alertMessage =
+                "MP3 export needs the LAME encoder. Install it with: brew install lame"
+            return
+        }
+        let ext = format.rawValue
+        let base = URL(fileURLWithPath: analysis.sourcePath)
+            .deletingPathExtension()
+            .lastPathComponent
+
+        NSApp.activate(ignoringOtherApps: true)
+        var targets: [(AudioExportSource, URL)] = []
+        if source == .both {
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.canCreateDirectories = true
+            panel.prompt = "Export Here"
+            panel.message =
+                "Choose the folder for the original and SPC files."
+            guard panel.runModal() == .OK, let folder = panel.url else {
+                return
+            }
+            targets = [
+                (.original, folder.appendingPathComponent("\(base) (original).\(ext)")),
+                (.spc, folder.appendingPathComponent("\(base) (SPC).\(ext)")),
+            ]
+        } else {
+            let panel = NSSavePanel()
+            panel.allowedContentTypes = [UTType(filenameExtension: ext)!]
+            panel.nameFieldStringValue =
+                "\(base) (\(source == .original ? "original" : "SPC")).\(ext)"
+            guard panel.runModal() == .OK, let url = panel.url else {
+                return
+            }
+            targets = [(source, url)]
+        }
+
+        let isTracker = loadedSongIsTracker
+        runExport(
+            title: "Exporting audio…",
+            destination: targets.map { $0.1.path }.joined(separator: ", ")
+        ) {
+            var written: [URL] = []
+            for (kind, url) in targets {
+                let pcm: Data
+                switch kind {
+                case .original:
+                    if isTracker {
+                        pcm = try Midi2SpcBridge.renderOriginalTracker(from: analysis)
+                    } else {
+                        pcm = try Midi2SpcBridge.renderOriginalPreview(
+                            from: analysis,
+                            trackIndex: nil
+                        )
+                    }
+                case .spc, .both:
+                    pcm = try Midi2SpcBridge.renderPreview(from: analysis)
+                }
+                try Midi2SpcBridge.writeAudio(to: url, pcm: pcm, format: ext)
+                written.append(url)
+            }
+            return written
+        }
+    }
+
     func exportSPC() {
         guard let analysis else {
             alertMessage = "Open a MIDI file before exporting SPC data."
@@ -2609,6 +2714,31 @@ final class AppState: ObservableObject {
         startPreview(trackIndex: trackIndex)
     }
 
+    /// The Monitor label. A tracker module's original is played by libxmp, so it is named for the format.
+    func monitorTitle(for mode: PreviewMonitorMode) -> String {
+        guard mode == .original, loadedSongIsTracker,
+              let format = loadedMidiURL?.pathExtension.uppercased() else {
+            return mode.rawValue
+        }
+        return "A: Original \(format)"
+    }
+
+    /// The stored sample rates of the current conversion, for the Sample Downsampling box.
+    var sampleRateInUseText: String {
+        guard let rates = analysis?.storedSampleRates, !rates.isEmpty else {
+            return "Sample rate in use: analyze a module to see it."
+        }
+        var counts: [Int: Int] = [:]
+        for rate in rates {
+            counts[rate.intValue, default: 0] += 1
+        }
+        let parts = counts.keys.sorted().map { hz -> String in
+            let count = counts[hz] ?? 0
+            return "\(hz) Hz (\(count) \(count == 1 ? "sample" : "samples"))"
+        }
+        return "Sample rate in use: " + parts.joined(separator: ", ")
+    }
+
     func setMonitorMode(
         _ mode: PreviewMonitorMode
     ) {
@@ -2650,6 +2780,7 @@ final class AppState: ObservableObject {
                 : 0)
         let monitorMode =
             previewMonitorMode
+        let isTracker = loadedSongIsTracker
         let cachedPcm =
             trackIndex == nil
             ? (monitorMode == .original
@@ -2679,12 +2810,18 @@ final class AppState: ObservableObject {
                             )
                 } else if monitorMode ==
                     .original {
-                    pcm =
-                        try Midi2SpcBridge
+                    if isTracker {
+                        pcm = try Midi2SpcBridge
+                            .renderOriginalTracker(
+                                from: analysis
+                            )
+                    } else {
+                        pcm = try Midi2SpcBridge
                             .renderOriginalPreview(
                                 from: analysis,
                                 trackIndex: nil
                             )
+                    }
                 } else {
                     pcm =
                         try Midi2SpcBridge
@@ -6520,6 +6657,10 @@ struct OptimizerSidebar: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
 
+                            Text(appState.sampleRateInUseText)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+
                             Toggle(
                                 "Universal Pitch-Adjusted BRR",
                                 isOn: $appState.optimizer.useUniversalPlaceholderBrr
@@ -6857,7 +6998,7 @@ struct AnalysisMainView: View {
                             ForEach(
                                 PreviewMonitorMode.allCases
                             ) { mode in
-                                Text(mode.rawValue)
+                                Text(appState.monitorTitle(for: mode))
                                     .tag(mode)
                             }
                         }
@@ -6880,6 +7021,7 @@ struct AnalysisMainView: View {
                         appState.analysis == nil ||
                         (appState.previewMonitorMode ==
                             .original &&
+                         !appState.loadedSongIsTracker &&
                          appState.optimizer
                              .soundFontPath.isEmpty)
                     )
@@ -7124,6 +7266,50 @@ private extension FocusedValues {
     }
 }
 
+struct ExportAudioSheet: View {
+    @EnvironmentObject var appState: AppState
+    @State private var source: AudioExportSource = .both
+    @State private var format: AudioExportFormat = .wav
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Export to Audio")
+                .font(.headline)
+            Picker("Source", selection: $source) {
+                ForEach(AudioExportSource.allCases) { option in
+                    Text(option.label).tag(option)
+                }
+            }
+            Picker("Format", selection: $format) {
+                ForEach(AudioExportFormat.allCases) { option in
+                    Text(option.label).tag(option)
+                }
+            }
+            Text(
+                "The original plays the module with libxmp, or the SoundFont for MIDI. The SPC option renders the converted song as the preview plays it. Both writes two files to a folder you choose."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Cancel") {
+                    appState.showExportAudioSheet = false
+                }
+                .keyboardShortcut(.cancelAction)
+                Button("Export…") {
+                    appState.showExportAudioSheet = false
+                    appState.exportAudio(source: source, format: format)
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(appState.analysis == nil)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+    }
+}
+
 struct ProjectWindowView: View {
     @StateObject private var appState: AppState
 
@@ -7137,6 +7323,10 @@ struct ProjectWindowView: View {
     var body: some View {
         ContentView()
             .environmentObject(appState)
+            .sheet(isPresented: $appState.showExportAudioSheet) {
+                ExportAudioSheet()
+                    .environmentObject(appState)
+            }
             .focusedSceneValue(
                 \.activeProject,
                 appState
@@ -7237,6 +7427,12 @@ struct Midi2SpcCommands: Commands {
             .help(
                 "Export requires 64 KB ARAM and at most 256 samples, per part when splitting"
             )
+
+            Button("Export to...") {
+                appState?.showExportAudioSheet = true
+            }
+            .disabled(appState?.analysis == nil)
+            .help("Save the original and/or the SPC converted song as WAV or MP3")
 
             Divider()
 

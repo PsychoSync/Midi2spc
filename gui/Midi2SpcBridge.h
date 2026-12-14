@@ -274,6 +274,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, copy, readonly) NSString *soundFontName;
 @property(nonatomic, readonly) NSInteger soundFontPresetCount;
 @property(nonatomic, copy, readonly) NSArray<Midi2SpcSplitPart *> *splitParts;
+// Sample rates, in Hz, of the stored sample entries the conversion uses.
+@property(nonatomic, copy, readonly) NSArray<NSNumber *> *storedSampleRates;
 @end
 
 @interface Midi2SpcBridge : NSObject
@@ -295,6 +297,15 @@ NS_ASSUME_NONNULL_BEGIN
         (nullable NSNumber *)trackIndex
                                             error:
         (NSError **)error;
++ (nullable NSData *)renderOriginalTrackerFromAnalysis:
+        (Midi2SpcAnalysis *)analysis
+                                                 error:
+        (NSError **)error;
++ (BOOL)writeAudioToURL:(NSURL *)url
+                    pcm:(NSData *)pcm
+                 format:(NSString *)format
+                  error:(NSError **)error;
++ (BOOL)mp3EncoderAvailable;
 + (nullable NSData *)renderMidiNotePreviewFromAnalysis:
         (Midi2SpcAnalysis *)analysis
                                            trackIndex:
