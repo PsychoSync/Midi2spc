@@ -765,6 +765,8 @@ final class AppState: ObservableObject {
     }
     @Published var isPreviewPlaying = false
     @Published var showExportAudioSheet = false
+    // S-DSP voices (0–7) silenced in the SPC monitor, so a defect can be isolated by ear.
+    @Published var mutedVoices: Set<Int> = []
     @Published var autoFitStatus = ""
     @Published var isPreviewLoading = false
     @Published var optimizer = OptimizerConfig()
@@ -787,7 +789,7 @@ final class AppState: ObservableObject {
     @Published var soundFontConversionStatus = ""
     @Published var activeTaskTitle: String?
     private var runningTaskTitles: [String] = []
-    private var loadedMidiURL: URL?
+    var loadedMidiURL: URL?
     // Option values as of the last log line, keyed like the config document.
     private var loggedOptions: [String: Any] = [:]
     private var loggedSoundFontPath = ""
@@ -1832,7 +1834,7 @@ final class AppState: ObservableObject {
         midiNote: Int
     ) {
         auditionRendered(
-            "MIDI track #\(trackIndex) note \(midiNote)"
+            "\(formatName) track #\(trackIndex) note \(midiNote)"
         ) { analysis in
             try Midi2SpcBridge
                 .renderMidiNotePreview(
@@ -2327,7 +2329,7 @@ final class AppState: ObservableObject {
         if !warnings.isEmpty {
             let alert = NSAlert()
             alert.messageText =
-                "Merge selected MIDI tracks?"
+                "Merge selected \(formatName) tracks?"
             alert.informativeText =
                 "Merging may lose or reinterpret the following data:\n\n" +
                 warnings.map { "• \($0)" }
@@ -2504,7 +2506,7 @@ final class AppState: ObservableObject {
         format: AudioExportFormat
     ) {
         guard let analysis else {
-            alertMessage = "Open a MIDI file or module before exporting audio."
+            alertMessage = "Open a \(songNoun) before exporting audio."
             return
         }
         if format == .mp3, !Midi2SpcBridge.mp3EncoderAvailable() {
@@ -2575,7 +2577,7 @@ final class AppState: ObservableObject {
 
     func exportSPC() {
         guard let analysis else {
-            alertMessage = "Open a MIDI file before exporting SPC data."
+            alertMessage = "Open a \(songNoun) before exporting SPC data."
             return
         }
         if optimizer.splitIntoParts,
@@ -2714,6 +2716,23 @@ final class AppState: ObservableObject {
         startPreview(trackIndex: trackIndex)
     }
 
+    /// The loaded song's format for labels: MIDI, or the module's extension (XM, IT, S3M, MOD).
+    var formatName: String {
+        guard loadedSongIsTracker,
+              let format = loadedMidiURL?.pathExtension.uppercased() else {
+            return "MIDI"
+        }
+        return format
+    }
+
+    /// What the loaded file is called in messages.
+    var songNoun: String {
+        guard loadedMidiURL != nil else {
+            return "MIDI file or module"
+        }
+        return loadedSongIsTracker ? "\(formatName) module" : "MIDI file"
+    }
+
     /// The Monitor label. A tracker module's original is played by libxmp, so it is named for the format.
     func monitorTitle(for mode: PreviewMonitorMode) -> String {
         guard mode == .original, loadedSongIsTracker,
@@ -2737,6 +2756,36 @@ final class AppState: ObservableObject {
             return "\(hz) Hz (\(count) \(count == 1 ? "sample" : "samples"))"
         }
         return "Sample rate in use: " + parts.joined(separator: ", ")
+    }
+
+    /// Bit n set mutes S-DSP voice n in the SPC preview.
+    var mutedVoiceMask: Int {
+        mutedVoices.reduce(0) { $0 | (1 << $1) }
+    }
+
+    /// Mutes or unmutes one S-DSP voice. While the SPC monitor plays, playback resumes at the same position.
+    func toggleVoiceMute(_ voice: Int) {
+        guard (0..<8).contains(voice),
+              previewMonitorMode == .compacted else {
+            return
+        }
+        let position = currentPreviewFrame()
+        let wasPlaying =
+            isPreviewPlaying &&
+            playingTrackIndex == nil
+        if mutedVoices.contains(voice) {
+            mutedVoices.remove(voice)
+        } else {
+            mutedVoices.insert(voice)
+        }
+        compactedPreviewPcm = nil
+        if wasPlaying {
+            stopPreview()
+            startPreview(
+                trackIndex: nil,
+                fromFrame: position
+            )
+        }
     }
 
     func setMonitorMode(
@@ -2764,7 +2813,7 @@ final class AppState: ObservableObject {
         fromFrame: Int? = nil
     ) {
         guard let analysis else {
-            alertMessage = "Open and analyze a MIDI file before previewing."
+            alertMessage = "Open and analyze a \(songNoun) before previewing."
             return
         }
 
@@ -2781,6 +2830,7 @@ final class AppState: ObservableObject {
         let monitorMode =
             previewMonitorMode
         let isTracker = loadedSongIsTracker
+        let mutedMask = mutedVoiceMask
         let cachedPcm =
             trackIndex == nil
             ? (monitorMode == .original
@@ -2826,7 +2876,8 @@ final class AppState: ObservableObject {
                     pcm =
                         try Midi2SpcBridge
                             .renderPreview(
-                                from: analysis
+                                from: analysis,
+                                mutedVoices: mutedMask
                             )
                 }
                 await MainActor.run {
@@ -3325,7 +3376,8 @@ struct ChannelActivityView: View {
     @Binding var selectedChannel: Int?
 
     // The channel label column plus its gap. Every timeline starts at this x.
-    private let timelineInset: CGFloat = 46
+    private let timelineInset: CGFloat = 84
+    private let muteWidth: CGFloat = 30
     private let labelWidth: CGFloat = 38
     private let rulerHeight: CGFloat = 18
     private let rowHeight: CGFloat = 22
@@ -3439,6 +3491,41 @@ struct ChannelActivityView: View {
                     ForEach(0..<8, id: \.self) { channel in
                         HStack(spacing: 8) {
                             Button {
+                                appState.toggleVoiceMute(channel)
+                            } label: {
+                                let muted = appState.mutedVoices.contains(channel)
+                                Text(muted ? "OFF" : "ON")
+                                    .font(
+                                        .system(
+                                            .caption2,
+                                            design: .monospaced
+                                        )
+                                        .weight(.semibold)
+                                    )
+                                    .foregroundStyle(
+                                        muted ? Color.secondary : Color.primary
+                                    )
+                                    .frame(
+                                        width: muteWidth,
+                                        height: rowHeight
+                                    )
+                                    .background(
+                                        muted
+                                            ? Color.secondary.opacity(0.18)
+                                            : Color.accentColor.opacity(0.22),
+                                        in: RoundedRectangle(cornerRadius: 4)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(appState.previewMonitorMode == .original)
+                            .help(
+                                appState.previewMonitorMode == .original
+                                    ? "Muting applies to the SPC monitor"
+                                    : appState.mutedVoices.contains(channel)
+                                    ? "Unmute S-DSP voice \(channel)"
+                                    : "Mute S-DSP voice \(channel) in the SPC preview"
+                            )
+                            Button {
                                 selectedChannel = channel
                             } label: {
                                 Text("CH \(channel)")
@@ -3459,6 +3546,9 @@ struct ChannelActivityView: View {
                                 events: events[channel],
                                 durationTicks: timeline.durationTicks,
                                 height: rowHeight
+                            )
+                            .opacity(
+                                appState.mutedVoices.contains(channel) ? 0.35 : 1
                             )
                         }
                         .background(
@@ -3517,6 +3607,7 @@ struct ChannelActivityView: View {
 
 /// The per-channel note inspector. It scrolls with the rest of the content, under the fixed overview.
 struct ChannelInspectorView: View {
+    @EnvironmentObject var appState: AppState
     let analysis: Midi2SpcAnalysis
     let channel: Int
     let onClose: () -> Void
@@ -3609,7 +3700,7 @@ struct ChannelInspectorView: View {
                                 Text(
                                     event.voiceSteal
                                         ? "STEAL"
-                                        : "MIDI \(event.pitch)"
+                                        : "\(appState.formatName) \(event.pitch)"
                                 )
                                 .font(
                                     .system(
@@ -3645,6 +3736,7 @@ struct ChannelInspectorView: View {
 }
 
 private struct ChannelTimeline: View {
+    @EnvironmentObject var appState: AppState
     let events: [Midi2SpcChannelEvent]
     let durationTicks: Int
     let height: CGFloat
@@ -3762,7 +3854,7 @@ private struct ChannelTimeline: View {
                     eventWidth >= 24 {
                     context.draw(
                         Text(
-                            "MIDI \(event.pitch) · T\(event.trackIndex) · \(event.srcn)"
+                            "\(appState.formatName) \(event.pitch) · T\(event.trackIndex) · \(event.srcn)"
                         )
                         .font(
                             .system(
@@ -4162,7 +4254,7 @@ struct TrackInspectorView: View {
                 }
                 .buttonStyle(.plain)
                 .help(isExpanded ? "Collapse" : "Expand")
-                Text("MIDI Tracks Inspector")
+                Text("\(appState.formatName) Tracks Inspector")
                     .font(.headline)
                 Button {
                     appState.togglePreview()
@@ -4170,8 +4262,8 @@ struct TrackInspectorView: View {
                     Label(
                         appState.isPreviewPlaying &&
                         appState.playingTrackIndex == nil
-                            ? "Stop Complete MIDI"
-                            : "Play Complete MIDI",
+                            ? "Stop Complete \(appState.formatName)"
+                            : "Play Complete \(appState.formatName)",
                         systemImage:
                             appState.isPreviewPlaying &&
                             appState.playingTrackIndex == nil
@@ -4305,7 +4397,7 @@ struct TrackInspectorView: View {
                         .frame(width: InspectorColumns.soundFont, alignment: .leading)
                     Text("Max Rate")
                         .frame(width: InspectorColumns.sampleRate, alignment: .leading)
-                    Text("MIDI Note")
+                    Text("\(appState.formatName) Note")
                         .frame(width: InspectorColumns.midiNote, alignment: .leading)
                     Text("BRR Note")
                         .frame(width: InspectorColumns.brrNote, alignment: .leading)
@@ -4528,7 +4620,7 @@ struct TrackInspectorView: View {
                         )
                     } label: {
                         Label(
-                            "MIDI",
+                            appState.formatName,
                             systemImage:
                                 "music.note"
                         )
@@ -4651,7 +4743,7 @@ struct TrackInspectorView: View {
                     )
                     Menu {
                         if track.effects.isEmpty {
-                            Text("No MIDI effects")
+                            Text("No \(appState.formatName) effects")
                         } else {
                             ForEach(
                                 track.effects,
@@ -5286,7 +5378,7 @@ struct DrumPercussionInspector: View {
                         .frame(width: InspectorColumns.soundFont, alignment: .leading)
                     Text("Max Rate")
                         .frame(width: InspectorColumns.sampleRate, alignment: .leading)
-                    Text("MIDI Note")
+                    Text("\(appState.formatName) Note")
                         .frame(width: InspectorColumns.midiNote, alignment: .leading)
                     Text("BRR Note")
                         .frame(width: InspectorColumns.brrNote, alignment: .leading)
@@ -5453,7 +5545,7 @@ struct DrumPercussionInspector: View {
                             }
                         } label: {
                             Label(
-                                "MIDI",
+                                appState.formatName,
                                 systemImage:
                                     "music.note"
                             )
@@ -5683,6 +5775,19 @@ struct OptimizerSidebar: View {
                 Text("Optimizer")
                     .font(.title2.bold())
 
+                if appState.loadedMidiURL == nil {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Load a MIDI file or tracker module to set its optimizer options.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("Load MIDI / Module") {
+                            appState.openMIDI()
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                } else {
+
                 Toggle(
                     "Auto-fit optimizations to ARAM",
                     isOn: $appState.optimizer.autoFitToAram
@@ -5750,7 +5855,7 @@ struct OptimizerSidebar: View {
                 }
 
                 Text(
-                    "Reset clears the MIDI, preview engine, SoundFont, generated SPC data, sample assignments, and every optimizer setting."                )
+                    "Reset clears the loaded file, preview engine, SoundFont, generated SPC data, sample assignments, and every optimizer setting."                )
                 .font(.caption2)
                 .foregroundStyle(.secondary)
 
@@ -6781,6 +6886,7 @@ struct OptimizerSidebar: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
+                }
 
             }
             .padding()
@@ -6961,7 +7067,7 @@ struct AnalysisMainView: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("MIDI Analysis")
+                        Text(appState.loadedMidiURL == nil ? "Analysis" : "\(appState.formatName) Analysis")
                             .font(.headline)
                         Text(appState.analysis?.sourcePath
                              ?? "Drop a .mid or tracker module or choose File → Load MIDI / Module")
@@ -7157,7 +7263,7 @@ struct AnalysisMainView: View {
                         Image(systemName: "music.note")
                             .font(.system(size: 42))
                             .foregroundStyle(.tertiary)
-                        Text("No MIDI loaded")
+                        Text("No file loaded")
                             .font(.headline)
                         Text("Open a file or drag a .mid or tracker module onto this window.")
                             .foregroundStyle(.secondary)

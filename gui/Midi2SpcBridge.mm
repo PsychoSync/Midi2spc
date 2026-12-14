@@ -114,7 +114,8 @@ NSString *drumCategoryName(midi2spc::DrumCategory category) {
 
 std::vector<short> renderSpcImage(
     const std::vector<std::uint8_t>& data,
-    double durationSeconds
+    double durationSeconds,
+    std::uint8_t mutedVoices = 0
 ) {
     SNES_SPC *emulator = spc_new();
     if (emulator == nullptr) {
@@ -135,6 +136,10 @@ std::vector<short> renderSpcImage(
         throw std::runtime_error(message);
     }
     spc_clear_echo(emulator);
+    // Muted S-DSP voices are silenced in the output; the rest of the song plays as written.
+    if (mutedVoices != 0) {
+        spc_mute_voices(emulator, mutedVoices);
+    }
     const int sampleCount =
         static_cast<int>(
             std::ceil(
@@ -218,7 +223,8 @@ void appendAdaptivePreview(
     std::int64_t endTick,
     const midi2spc::OptimizerConfig& config,
     std::vector<short>& pcm,
-    std::size_t& segmentCount
+    std::size_t& segmentCount,
+    std::uint8_t mutedVoices = 0
 ) {
     // The core compiles the range, lowering samples and splitting where a piece
     // does not fit ARAM. Each piece is rendered at its own length.
@@ -247,7 +253,7 @@ void appendAdaptivePreview(
             continue;
         }
         const std::vector<short> rendered =
-            renderSpcImage(segment.spc, duration);
+            renderSpcImage(segment.spc, duration, mutedVoices);
         const std::size_t frames = rendered.size() / 2;
         const std::size_t from = std::min(keep.offsetFrames, frames);
         const std::size_t count = std::min(keep.frames, frames - from);
@@ -1954,6 +1960,15 @@ void applySoundFontRow(
 + (nullable NSData *)renderPreviewFromAnalysis:
         (Midi2SpcAnalysis *)analysis
                                 error:(NSError **)error {
+    return [self renderPreviewFromAnalysis:analysis
+                              mutedVoices:0
+                                    error:error];
+}
+
++ (nullable NSData *)renderPreviewFromAnalysis:
+        (Midi2SpcAnalysis *)analysis
+                                   mutedVoices:(NSInteger)mutedVoices
+                                         error:(NSError **)error {
     [self completeSpcDataForAnalysis:analysis];
     if (analysis.compiledSpcData.length != 0x10200) {
         try {
@@ -1992,7 +2007,8 @@ void applySoundFontRow(
                 song.duration_ticks,
                 config,
                 pcm,
-                segments
+                segments,
+                static_cast<std::uint8_t>(mutedVoices)
             );
             if (pcm.empty()) {
                 throw std::runtime_error(
@@ -2055,6 +2071,9 @@ void applySoundFontRow(
         return nil;
     }
     spc_clear_echo(emulator);
+    if (mutedVoices != 0) {
+        spc_mute_voices(emulator, static_cast<int>(mutedVoices));
+    }
 
     const double durationSeconds =
         std::max(

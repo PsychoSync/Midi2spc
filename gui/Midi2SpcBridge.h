@@ -291,6 +291,11 @@ NS_ASSUME_NONNULL_BEGIN
 + (nullable NSData *)renderPreviewFromAnalysis:
         (Midi2SpcAnalysis *)analysis
                                 error:(NSError **)error;
+// Renders the preview with the S-DSP voices in the mask silenced (bit n mutes voice n).
++ (nullable NSData *)renderPreviewFromAnalysis:
+        (Midi2SpcAnalysis *)analysis
+                                   mutedVoices:(NSInteger)mutedVoices
+                                         error:(NSError **)error;
 + (nullable NSData *)renderOriginalPreviewFromAnalysis:
         (Midi2SpcAnalysis *)analysis
                                        trackIndex:
