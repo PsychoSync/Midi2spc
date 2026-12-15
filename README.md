@@ -1,15 +1,40 @@
-# midi2spc
+# Midi2spc
 
-`midi2spc` is a standalone C++20 CMake CLI for parsing Standard MIDI Files
-and converting their musical data into an intermediate representation suitable
-for SNES SPC tooling.
+Midi2spc converts Standard MIDI Files and tracker modules (`.mod`, `.s3m`,
+`.xm`, `.it`) into `.spc` files that play on a SNES. It fits the music into the
+SNES's 64 KB audio RAM (ARAM) and the S-DSP's eight voices, and ships as a
+native macOS app (`Midi2spc.app`) and a command-line tool (`midi2spc`).
+
+The app can:
+
+- Load a MIDI file or tracker module, preview the original next to the SNES
+  conversion, and switch between them in the monitor.
+- Play the converted SPC live through `snes_spc`, with a per-channel ON/OFF
+  switch for each of the eight S-DSP voices. Muting a channel does not restart
+  playback.
+- Export the original module, the SPC conversion, or both as WAV or MP3
+  (256 kbps stereo).
+- Choose how far tracker samples may be downsampled to fit ARAM, and see the
+  sample rate in use.
+
+The optimizer and the file menus adapt to the format loaded. A MIDI file shows
+the MIDI controls. A tracker module shows the tracker controls and labels every
+view with its own format name. The optimizer stays empty until a file is loaded.
 
 ## Project layout
 
 - `core/` contains the `midi2spc::core` library and `SongIR`.
 - `cli/` contains the `midi2spc` executable.
 - `tests/` contains Catch2 unit tests.
-- `gui/` contains the native SwiftUI macOS application and Objective-C++ bridge.
+- `gui/` contains the native SwiftUI macOS application (`Midi2SpcApp.swift`),
+  the Objective-C++ bridge (`Midi2SpcBridge.mm`) with the live SPC player, and
+  the app icon and bundled sample resources.
+- `TrackerLoader` and `TrackerUnroller` read tracker modules through libxmp and
+  unroll patterns, effects, and envelopes into the same `SongIR` that MIDI uses.
+  `TrackerSamplePipeline` conditions tracker samples for BRR, and
+  `TrackerSampleDownsampling` holds the user-selected downsampling floor.
+- `OriginalRender` renders a tracker module natively through libxmp for the
+  monitor, and `AudioExport` writes WAV and MP3 files.
 - `ChordMerger` detects recurring exact or pitch-shifted triads/chords,
   replaces qualifying clusters with trigger notes, and accounts for baked
   sample bytes in the SNES ARAM budget.
@@ -45,8 +70,14 @@ On macOS, the Xcode generator builds `core`, `cli`, `tests`, and the
 command-line and test targets only. The first configure fetches and builds
 libxmp 4.7.4 (`cmake/Libxmp.cmake`), so it needs network access.
 
-The application embeds blargg's `snes_spc` 0.9.0 emulator for preview playback
-through `AVAudioEngine`.
+The application embeds blargg's `snes_spc` 0.9.0 emulator. Preview playback runs
+on a background thread and feeds `AVAudioEngine` through a ring buffer, so
+muting a channel changes the sound while playback continues. Original tracker
+playback and tracker rendering use libxmp.
+
+MP3 export uses LAME when it is installed (`brew install lame`). CMake finds
+`libmp3lame` and `libmpg123` and enables MP3 output. Without LAME the app still
+builds, and the MP3 option is unavailable.
 
 The app bundles `GeneralUser-GS.sf2` and selects it as the default Original
 MIDI SoundFont. A user-selected SoundFont stored in settings takes precedence;
@@ -75,7 +106,25 @@ bends are rendered with that range. Merged chords bake from the instrument of
 their lowest note, including its bank, so identical shapes from different
 instruments stay separate.
 
-## Helio integration
+## macOS app
+
+- **Monitor (top right):** for a MIDI file the two sources are **A: Original
+  SF2** and **B: SNES SPC700**. For a tracker module the A source is named after
+  the format, **Original XM**, **Original IT**, **Original S3M**, or
+  **Original MOD**, and plays the module natively through libxmp.
+- **Live SPC preview:** the **CH0–CH7** S-DSP activity panel has an ON/OFF switch
+  per voice. Toggling a channel applies to the playing preview immediately.
+- **Optimizer:** empty until a file is loaded, then shows the controls for that
+  format. A MIDI file shows the SoundFont, drum, chord, and echo controls. A
+  tracker module shows **Sample Downsampling**, which lists Off (Full Rate),
+  High Quality (16 kHz min), Balanced (8 kHz min, the default), Compact
+  (6 kHz min), and Maximum Fit (4 kHz min, opt-in). The panel shows the sample
+  rate in use, and lower floors fit larger modules at the cost of
+  high-frequency brightness.
+- **File → Export to…:** writes WAV or MP3 of the original, the SPC conversion,
+  or both. MP3 defaults to 256 kbps stereo.
+
+## Core library API
 
 Host applications can integrate the core without the CLI or macOS GUI:
 
@@ -340,8 +389,9 @@ full compiler, so its displayed ARAM and sample count are actual results, not
 an estimate. Once every part fits, **Export Parts** writes one valid SPC per
 part.
 
-The monitor transport switches between **A: Original SF2** and
-**B: SNES SPC700** while retaining the playback position. Each track row can
+For a MIDI file, the monitor transport switches between **A: Original SF2** and
+**B: SNES SPC700** while retaining the playback position. For a tracker module
+the A side is **Original XM/IT/S3M/MOD**. Each track row can
 also solo-preview its original notes through the loaded SoundFont. Every split
 part has its own SPC play button; **Isolate** opens the exact tick range in an
 independent project window. **File > New Project** always creates empty,
@@ -554,10 +604,13 @@ and ARAM fitter produce the SPC.
   aliases. `--dump-tracker-ir` prints the unrolled playback: duration, loop point,
   voice channels, note counts, and effects the unroller does not model. The dump
   modes do not write an SPC.
+- `--render-preview-wav <out.wav> <song>` renders the SNES playback of a module
+  through `snes_spc` to a WAV file, for A/B listening against the original.
 
 In the macOS app, choose **File → Load MIDI / Module…** (⌘O) or drop a file on
 the window. The open panel accepts `.mid`, `.midi`, `.mod`, `.s3m`, `.xm`, and
-`.it`.
+`.it`. **File → Export to…** writes the original module (rendered by libxmp, up
+to its first loop), the SPC conversion, or both, as WAV or MP3.
 
 ## Test
 
